@@ -21,7 +21,7 @@ dotnet build -c Release src/Jellyfin.Plugin.TvCatchup \
 
 Install the plugin DLL in that server's plugin directory. Use the [patched Web client](../web/README.md). Configure the recording path and post-processor in Jellyfin's Live TV settings.
 
-A standard plugin build uses the published Jellyfin SDK and supports archive playback on the stock server. Build against the server patch to enable archive recording.
+A standard plugin build uses the published Jellyfin SDK. Its [TV Archive page](../README.md#browse-archive-dates-on-stock-jellyfin-web) records to the Jellyfin recording folder on a stock server. Build against the server patch to show archive jobs in the native DVR schedule.
 
 ## Record a programme
 

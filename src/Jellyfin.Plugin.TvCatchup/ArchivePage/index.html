@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TV Archive</title>
+    <link rel="stylesheet" href="Archive/style.css">
+    <script type="module" src="Archive/app.js"></script>
+</head>
+<body>
+    <main>
+        <h1>TV Archive</h1>
+        <p id="status" role="status"></p>
+        <form id="login">
+            <label>Jellyfin username <input name="username" autocomplete="username" required></label>
+            <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+            <button type="submit">Sign in</button>
+        </form>
+        <section id="guide" hidden>
+            <header>
+                <label>Channel <select id="channel"></select></label>
+                <label>Date <input id="date" type="date"></label>
+                <button type="button" id="logout">Sign out</button>
+            </header>
+            <ul id="programmes"></ul>
+        </section>
+    </main>
+</body>
+</html>

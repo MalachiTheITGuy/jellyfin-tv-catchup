@@ -67,3 +67,21 @@ ffplay "http://127.0.0.1:8097/archive.ts?utc=${start}&duration=60"
 ```
 
 Run the plugin tests with `dotnet test -c Release`. See the [end-to-end test instructions](tools/e2e/README.md) for the real server and browser tests.
+
+## Browse archive dates on stock Jellyfin Web
+
+The plugin serves a separate **TV Archive** page at `/Catchup/Archive`. Sign in with a Jellyfin account that has Live TV access, then select a channel and a local date. The earliest date comes from the retained XMLTV history. The standard guide continues to use its own date range.
+
+Users with Live TV recording management can select **Record** on a completed programme. The stock plugin build manages the recording job and saves the completed file to Jellyfin's recording folder. Open **Live TV → Recordings** in Jellyfin after the file has been indexed. Use the [native DVR patch](server/README.md) if archive jobs must appear in the native timer schedule.
+
+To add the archive to the menu, edit `config.json` in the deployed Jellyfin Web directory. Append this entry to the existing `menuLinks` array.
+
+```json
+{
+  "name": "TV Archive",
+  "icon": "history",
+  "url": "../Catchup/Archive"
+}
+```
+
+The relative URL preserves the server base path. Reload Jellyfin Web after editing its configuration. The menu opens the archive in a new tab with its own Jellyfin session.

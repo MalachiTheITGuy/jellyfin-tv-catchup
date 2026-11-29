@@ -191,14 +191,7 @@ public sealed class CatchupController(
             ? programme : null;
     }
 
-    private static bool CanRecordArchive(User user)
-    {
-#if NATIVE_DVR
-        return user.HasPermission(PermissionKind.EnableLiveTvManagement);
-#else
-        return false;
-#endif
-    }
+    private static bool CanRecordArchive(User user) => user.HasPermission(PermissionKind.EnableLiveTvManagement);
 
     private static bool CanPlayArchive(User user) =>
         user.HasPermission(PermissionKind.EnableMediaPlayback)

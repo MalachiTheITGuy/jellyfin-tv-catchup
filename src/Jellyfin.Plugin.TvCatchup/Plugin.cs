@@ -1,6 +1,6 @@
 using Jellyfin.Plugin.TvCatchup.Playback;
-#if NATIVE_DVR
 using Jellyfin.Plugin.TvCatchup.Recordings;
+#if NATIVE_DVR
 using MediaBrowser.Controller.LiveTv;
 #endif
 using Jellyfin.Plugin.TvCatchup.Sources;
@@ -39,6 +39,9 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ArchivePlayback>();
 #if NATIVE_DVR
         serviceCollection.AddSingleton<IArchiveRecordingProvider, CatchupRecordingProvider>();
+#else
+        serviceCollection.AddSingleton<StockRecordingJobs>();
+        serviceCollection.AddHostedService(services => services.GetRequiredService<StockRecordingJobs>());
 #endif
         serviceCollection.AddHostedService(services => services.GetRequiredService<ArchivePlayback>());
         serviceCollection.AddHttpClient(CatchupHistory.HttpClientName)

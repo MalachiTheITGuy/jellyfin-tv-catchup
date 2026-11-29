@@ -90,3 +90,13 @@ python3 tools/e2e/dvr_faults.py --container catchup-e2e --fixture "$DVR_FIXTURE_
 The fault tests verify local playback during provider outage, errors for unavailable, expired, and short transfers, and native cancellation with no partial output.
 
 Remove the disposable test server and its test data with `docker rm -f -v catchup-e2e`. Stop the fixtures in their terminals.
+
+## Stock server archive page test
+
+Use the standard plugin build with the stock Jellyfin 12.4 server and Web client. Add the [TV Archive menu link](../../README.md#browse-archive-dates-on-stock-jellyfin-web) to the deployed Web configuration. Run the test setup and grant Live TV access and recording management to the test viewer.
+
+```sh
+node tools/e2e/stock-archive.cjs
+```
+
+Use the same `PLAYWRIGHT_MODULE` and test password as in the browser test above. The test opens the menu link as the ordinary viewer, signs in to the archive tab, selects the previous UTC day, and saves a programme. It verifies the duration and confirms that Jellyfin lists a single item in Recordings.
