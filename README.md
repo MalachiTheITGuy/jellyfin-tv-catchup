@@ -6,6 +6,14 @@ For catch-up DVR, see the [native server patch instructions](server/README.md).
 
 See the [implementation plan](DRAFT.md) for the design and review steps.
 
+## Reuse existing Live TV settings
+
+With no manually configured sources, the plugin reads the HTTP or HTTPS M3U tuners and their assigned XMLTV guides from Jellyfin. It matches archive channels to the existing Live TV channels and uses channel mappings already configured for XMLTV. When a tuner has one applicable XMLTV guide, no duplicate source configuration is required.
+
+The plugin refreshes archive history at startup and every hour. Run **Refresh IPTV catch-up history** in **Scheduled Tasks** to refresh it sooner. Reload Jellyfin Web and open the guide. The Web integration is enabled by default on a new configuration.
+
+Use manual sources for an ambiguous XMLTV assignment or an archive on a different origin. Existing manual sources take precedence.
+
 ## Install the plugin
 
 1. Build with .NET SDK 10.
@@ -15,7 +23,7 @@ See the [implementation plan](DRAFT.md) for the design and review steps.
    ```
 
 2. Copy `src/Jellyfin.Plugin.TvCatchup/bin/Release/net10.0/Jellyfin.Plugin.TvCatchup.dll` into its own subdirectory in the Jellyfin `plugins` directory. Use Jellyfin Server 12.4. Its FFmpeg installation must include `libx264`.
-3. Add the provider M3U tuner and XMLTV source in Jellyfin Live TV. Refresh the standard guide. Find the channel ID in the result from the authenticated `GET /LiveTv/Channels` endpoint.
+3. For manual setup only, add the provider M3U tuner and XMLTV source in Jellyfin Live TV. Refresh the standard guide. Find the channel ID in the result from the authenticated `GET /LiveTv/Channels` endpoint.
 4. Add `Jellyfin.Plugin.TvCatchup.xml` to Jellyfin's `plugins/configurations` directory. Set the source URLs and channel mapping. Add one `CatchupChannelMapping` element for each channel.
 
    ```xml
@@ -37,7 +45,7 @@ See the [implementation plan](DRAFT.md) for the design and review steps.
    </CatchupConfiguration>
    ```
 
-5. Restart Jellyfin. In **Scheduled Tasks**, run **Refresh IPTV catch-up history**. Follow the [Web patch instructions](web/README.md), then open the guide and select a completed programme.
+5. Restart Jellyfin. In **Scheduled Tasks**, run **Refresh IPTV catch-up history**. Reload Jellyfin Web, then open the guide and select a completed programme.
 
 The M3U channel must have `catchup="default"`, a positive `catchup-days` value, and a full `catchup-source` URL with `{utc}` and `{duration}`. The archive URL must use the playlist origin. If the provider uses a separate archive host, set `<ArchiveOrigin>https://archive.example</ArchiveOrigin>` on that source. Set the file permissions so that only the Jellyfin service account and administrators can read provider credentials.
 
@@ -88,7 +96,7 @@ The relative URL preserves the server base path. Reload Jellyfin Web after editi
 
 ## Integrate catch-up in the stock Web guide
 
-Set this option in the plugin's `Jellyfin.Plugin.TvCatchup.xml` configuration, inside the `CatchupConfiguration` element.
+To override the default, set this option in the plugin's `Jellyfin.Plugin.TvCatchup.xml` configuration, inside the `CatchupConfiguration` element.
 
 ```xml
 <EnableWebIntegration>true</EnableWebIntegration>

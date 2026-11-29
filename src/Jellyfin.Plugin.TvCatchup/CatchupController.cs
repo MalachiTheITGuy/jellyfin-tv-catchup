@@ -51,7 +51,7 @@ public sealed class CatchupController(
         }
 
         var configuration = Configuration;
-        var ids = configuration.Sources.SelectMany(source => source.ChannelMappings)
+        var ids = history.GetEffectiveConfiguration(configuration).Sources.SelectMany(source => source.ChannelMappings)
             .Select(mapping => mapping.ChannelId)
             .Distinct()
             .Where(id => library.GetItemById<LiveTvChannel>(id, user) is not null)

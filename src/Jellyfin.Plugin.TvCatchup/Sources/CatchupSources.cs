@@ -41,18 +41,21 @@ internal static class CatchupSources
                 origin = explicitOrigin;
             }
 
-            var mappings = source.ChannelMappings.Where(mapping => !string.IsNullOrWhiteSpace(mapping.TvgId))
+            var channelMappings = source.ChannelMappings.Where(mapping => !string.IsNullOrWhiteSpace(mapping.TvgId))
                 .GroupBy(mapping => mapping.TvgId, StringComparer.Ordinal)
                 .Where(group => group.Count() == 1)
                 .Select(group => group.Single())
                 .Where(mapping => uniqueChannelIds.Contains(mapping.ChannelId))
                 .OrderBy(mapping => mapping.TvgId, StringComparer.Ordinal)
-                .ToDictionary(mapping => mapping.TvgId, mapping => mapping.ChannelId, StringComparer.Ordinal);
-            if (mappings.Count == 0)
+                .ToArray();
+            if (channelMappings.Length == 0)
             {
                 continue;
             }
 
+            var mappings = channelMappings.ToDictionary(mapping => mapping.TvgId, mapping => mapping.ChannelId, StringComparer.Ordinal);
+            var guideIds = channelMappings.Where(mapping => !string.IsNullOrWhiteSpace(mapping.GuideChannelId))
+                .ToDictionary(mapping => mapping.TvgId, mapping => mapping.GuideChannelId!, StringComparer.Ordinal);
             var key = Hash(source.Id);
             var fingerprint = Hash(JsonSerializer.Serialize(new
             {
@@ -61,7 +64,12 @@ internal static class CatchupSources
                 ArchiveOrigin = origin.GetLeftPart(UriPartial.Authority),
                 Mappings = mappings
             }));
-            yield return new ConfiguredSource(source.Id, key, fingerprint, playlist, guide, origin, mappings);
+            if (guideIds.Count > 0)
+            {
+                fingerprint = Hash(fingerprint + JsonSerializer.Serialize(guideIds));
+            }
+
+            yield return new ConfiguredSource(source.Id, key, fingerprint, playlist, guide, origin, mappings, guideIds);
         }
     }
 
@@ -82,4 +90,5 @@ internal sealed record ConfiguredSource(
     Uri Playlist,
     Uri Guide,
     Uri ArchiveOrigin,
-    IReadOnlyDictionary<string, Guid> Mappings);
+    IReadOnlyDictionary<string, Guid> Mappings,
+    IReadOnlyDictionary<string, string> GuideIds);

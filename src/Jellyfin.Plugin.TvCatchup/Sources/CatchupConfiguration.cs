@@ -4,7 +4,7 @@ namespace Jellyfin.Plugin.TvCatchup.Sources;
 
 public sealed class CatchupConfiguration : BasePluginConfiguration
 {
-    public bool EnableWebIntegration { get; set; }
+    public bool EnableWebIntegration { get; set; } = true;
 
     public CatchupSourceConfiguration[] Sources { get; set; } = [];
 }
@@ -26,4 +26,6 @@ public sealed class CatchupChannelMapping
     public string TvgId { get; set; } = string.Empty;
 
     public Guid ChannelId { get; set; }
+
+    public string? GuideChannelId { get; set; }
 }

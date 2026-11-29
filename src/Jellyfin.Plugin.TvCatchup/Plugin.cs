@@ -39,6 +39,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddTransient<IStartupFilter, WebIntegrationStartupFilter>();
         serviceCollection.AddSingleton<CatchupUrlResolver>();
         serviceCollection.AddSingleton<CatchupHistory>();
+        serviceCollection.AddSingleton<LiveTvSourceDiscovery>();
         serviceCollection.AddSingleton<ArchivePlayback>();
 #if NATIVE_DVR
         serviceCollection.AddSingleton<IArchiveRecordingProvider, CatchupRecordingProvider>();

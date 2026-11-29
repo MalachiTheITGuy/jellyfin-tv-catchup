@@ -36,7 +36,7 @@ internal static partial class CatchupPlaylist
                 continue;
             }
 
-            AddChannel(attributes, archiveOrigin, channels, seen);
+            AddChannel(attributes, line.Trim(), archiveOrigin, channels, seen);
             hasChannel = true;
             attributes = null;
         }
@@ -51,6 +51,7 @@ internal static partial class CatchupPlaylist
 
     private static void AddChannel(
         Dictionary<string, string> attributes,
+        string streamUrl,
         Uri archiveOrigin,
         Dictionary<string, PlaylistChannel> channels,
         HashSet<string> seen)
@@ -74,7 +75,7 @@ internal static partial class CatchupPlaylist
             && attributes.TryGetValue("catchup-source", out var template)
             && IsProgrammeTemplate(template, archiveOrigin))
         {
-            channels.Add(id, new PlaylistChannel(template, days));
+            channels.Add(id, new PlaylistChannel(template, days, streamUrl));
         }
     }
 
@@ -141,4 +142,4 @@ internal static partial class CatchupPlaylist
     private static partial Regex AttributePattern();
 }
 
-internal sealed record PlaylistChannel(string SourceTemplate, int CatchupDays);
+internal sealed record PlaylistChannel(string SourceTemplate, int CatchupDays, string StreamUrl);

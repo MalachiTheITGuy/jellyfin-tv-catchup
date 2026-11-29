@@ -22,13 +22,21 @@ public sealed class CatchupHistory(
     private readonly SemaphoreSlim _refreshLock = new(1);
     private readonly ConcurrentDictionary<string, SourceSnapshot> _snapshots = new();
 
+    private CatchupConfiguration _detectedSources = new();
+
+    internal void UseDetectedSources(CatchupConfiguration configuration) =>
+        Volatile.Write(ref _detectedSources, configuration);
+
+    internal CatchupConfiguration GetEffectiveConfiguration(CatchupConfiguration configuration) =>
+        configuration.Sources.Length > 0 ? configuration : Volatile.Read(ref _detectedSources);
+
     public async Task RefreshAsync(CatchupConfiguration configuration, CancellationToken cancellationToken)
     {
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
             using var client = clients.CreateClient(HttpClientName);
-            foreach (var source in CatchupSources.Read(configuration))
+            foreach (var source in CatchupSources.Read(GetEffectiveConfiguration(configuration)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -68,7 +76,7 @@ public sealed class CatchupHistory(
     public CatchupProgramme? GetProgramme(CatchupConfiguration configuration, Guid id)
     {
         var now = clock.GetUtcNow();
-        foreach (var source in CatchupSources.Read(configuration))
+        foreach (var source in CatchupSources.Read(GetEffectiveConfiguration(configuration)))
         {
             if (GetSnapshot(source).ById.TryGetValue(id, out var programme)
                 && programme.End <= now && IsRetained(programme, now))
@@ -90,7 +98,7 @@ public sealed class CatchupHistory(
     private IEnumerable<CatchupProgramme> ReadAvailable(CatchupConfiguration configuration)
     {
         var now = clock.GetUtcNow();
-        foreach (var source in CatchupSources.Read(configuration))
+        foreach (var source in CatchupSources.Read(GetEffectiveConfiguration(configuration)))
         {
             foreach (var programme in GetSnapshot(source).Programmes)
             {
@@ -117,7 +125,9 @@ public sealed class CatchupHistory(
         using var guideResponse = await client.GetAsync(source.Guide, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         EnsureFullResponse(guideResponse);
         await using var guideStream = await guideResponse.Content.ReadAsStreamAsync(cancellationToken);
-        var entries = await CatchupXmlTv.ReadAsync(guideStream, mappedChannels, cancellationToken);
+        var guideMappings = mappedChannels.ToLookup(id => source.GuideIds.GetValueOrDefault(id, id), StringComparer.Ordinal);
+        var guideIds = guideMappings.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        var entries = await CatchupXmlTv.ReadAsync(guideStream, guideIds, cancellationToken);
 
         var now = clock.GetUtcNow();
         var channels = mappedChannels.ToDictionary(tvgId => source.Mappings[tvgId], tvgId => playlist[tvgId]);
@@ -136,14 +146,17 @@ public sealed class CatchupHistory(
 
         foreach (var entry in entries)
         {
-            var channelId = source.Mappings[entry.ChannelId];
-            var channel = channels[channelId];
-            var id = CatchupSources.GetProgrammeId(source.Id, entry.ChannelId, entry.Start);
-            var programme = new CatchupProgramme(id, channelId, entry.Name, entry.Overview, entry.Start, entry.End,
-                channel.SourceTemplate, channel.CatchupDays);
-            if (IsRetained(programme, now) && programme.Start <= now.AddDays(1))
+            foreach (var tvgId in guideMappings[entry.ChannelId])
             {
-                programmes[id] = programme;
+                var channelId = source.Mappings[tvgId];
+                var channel = channels[channelId];
+                var id = CatchupSources.GetProgrammeId(source.Id, tvgId, entry.Start);
+                var programme = new CatchupProgramme(id, channelId, entry.Name, entry.Overview, entry.Start, entry.End,
+                    channel.SourceTemplate, channel.CatchupDays);
+                if (IsRetained(programme, now) && programme.Start <= now.AddDays(1))
+                {
+                    programmes[id] = programme;
+                }
             }
         }
 
