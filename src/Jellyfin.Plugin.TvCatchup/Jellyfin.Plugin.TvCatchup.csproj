@@ -8,6 +8,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <EmbeddedResource Include="ArchivePage/*.html;ArchivePage/*.js;ArchivePage/*.css" />
+    <EmbeddedResource Include="WebIntegration/*.js;WebIntegration/*.css" />
     <PackageReference Condition="'$(NativeDvrServerSource)' == ''" Include="Jellyfin.Controller" Version="12.4.0" ExcludeAssets="runtime" />
   </ItemGroup>
   <PropertyGroup Condition="'$(NativeDvrServerSource)' != ''">

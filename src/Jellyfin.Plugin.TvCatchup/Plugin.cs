@@ -4,6 +4,8 @@ using Jellyfin.Plugin.TvCatchup.Recordings;
 using MediaBrowser.Controller.LiveTv;
 #endif
 using Jellyfin.Plugin.TvCatchup.Sources;
+using Jellyfin.Plugin.TvCatchup.WebIntegration;
+using Microsoft.AspNetCore.Hosting;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller;
@@ -34,6 +36,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
         serviceCollection.TryAddSingleton(TimeProvider.System);
+        serviceCollection.AddTransient<IStartupFilter, WebIntegrationStartupFilter>();
         serviceCollection.AddSingleton<CatchupUrlResolver>();
         serviceCollection.AddSingleton<CatchupHistory>();
         serviceCollection.AddSingleton<ArchivePlayback>();

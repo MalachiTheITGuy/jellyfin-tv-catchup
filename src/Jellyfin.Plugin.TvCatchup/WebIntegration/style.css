@@ -1,0 +1,9 @@
+.tvArchiveDate { display: flex; align-items: center; gap: .5em; padding-inline: 1em; margin-block: .4em; }
+.tvArchiveDate input { color-scheme: dark; padding: .35em; font: inherit; }
+.tvArchiveControls { display: flex; align-items: center; flex-wrap: wrap; gap: .6em; margin: .5em 0 1em; }
+.tvArchiveFooter { padding: 1em; text-align: center; }
+.tvArchiveFooter video { display: block; margin: .6em auto 0; width: min(100%, 55rem); max-height: 55vh; }
+.tvArchiveFooter video[hidden], .tvArchiveActions .recordingFields { display: none; }
+.tvArchiveDialog { width: min(90vw, 50rem); max-height: 90vh; padding: 1.5rem; color: #fff; background: #181818; border: 0; }
+.tvArchiveDialog::backdrop { background: #000c; }
+.tvArchiveButton { padding: .55em 1em; }

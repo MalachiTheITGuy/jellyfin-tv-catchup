@@ -85,3 +85,17 @@ To add the archive to the menu, edit `config.json` in the deployed Jellyfin Web 
 ```
 
 The relative URL preserves the server base path. Reload Jellyfin Web after editing its configuration. The menu opens the archive in a new tab with its own Jellyfin session.
+
+## Integrate catch-up in the stock Web guide
+
+Set this option in the plugin's `Jellyfin.Plugin.TvCatchup.xml` configuration, inside the `CatchupConfiguration` element.
+
+```xml
+<EnableWebIntegration>true</EnableWebIntegration>
+```
+
+Restart Jellyfin and reload Web. The plugin adds its script when the server sends the built-in Web start page. This requires the Web client hosted by that Jellyfin server. The installed Web files stay on disk in their original form.
+
+Open **Live TV → Guide** and use **Archive date**. A programme that still has a native Jellyfin ID opens the existing details dialog. A programme from the archive alone opens a matching dialog. The actions use the current Jellyfin Web session. Use this integration with the stock Web client. The separate **TV Archive** page continues to work.
+
+The integration uses the guide controls in Web 12.4. After a Web upgrade, check the date selection and the programme actions before enabling it again.

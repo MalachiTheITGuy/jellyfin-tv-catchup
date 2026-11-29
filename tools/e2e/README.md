@@ -100,3 +100,13 @@ node tools/e2e/stock-archive.cjs
 ```
 
 Use the same `PLAYWRIGHT_MODULE` and test password as in the browser test above. The test opens the menu link as the ordinary viewer, signs in to the archive tab, selects the previous UTC day, and saves a programme. It verifies the duration and confirms that Jellyfin lists a single item in Recordings.
+
+## Stock Web guide integration test
+
+Use the same stock test container and viewer as the stock archive page test. Enable `EnableWebIntegration` in the plugin configuration and open `/web/` through the test server.
+
+```sh
+node tools/e2e/web-integration.cjs
+```
+
+The test opens a recently ended programme in the native dialog, then selects a programme from yesterday, plays the archive, and starts a recording from the injected controls.
