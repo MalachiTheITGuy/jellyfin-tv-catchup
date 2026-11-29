@@ -56,4 +56,37 @@ Set `BROWSER_EXECUTABLE` if you use an existing browser executable. The browser 
 
 The TV test verifies that Enter still plays the active channel. It also verifies that the remote Play command opens an archived program, and that Escape closes the player, releases access and restores focus.
 
-Remove the test server and its test data with `docker rm -f -v catchup-e2e`. Stop the fixture in its terminal.
+## Native catch-up DVR tests
+
+Build the [patched Jellyfin server and plugin](../../server/README.md) and the patched Web files. Use them in a disposable Jellyfin 12.4 test instance. For the Jellyfin 12.4 Docker image, stop the container and copy the patched server's `jellyfin.dll`, `MediaBrowser.Controller.dll`, and `Jellyfin.LiveTv.dll` into `/jellyfin/` before setup. Install the native DVR build of the plugin in a writable plugin directory.
+
+After `api.py setup`, run the following commands in separate sessions with the same server URL and test password. Run the API test before the browser test. Enable **Allow Live TV recording management** for the browser test account.
+
+```sh
+python3 tools/e2e/dvr.py
+node tools/e2e/dvr-browser.cjs
+```
+
+The DVR API test records a programme from the previous UTC day and verifies permissions, duplicate requests, duration, picture, and sound. The browser test uses the guide action and checks the result in native Recordings.
+
+For the interruption, restart, and live DVR checks, use the controlled fixture in a separate terminal. Set `DVR_FIXTURE_URL` to an address that the disposable server can reach and `DVR_MODE_FILE` to a writable path shared by the test sessions.
+
+```sh
+python3 tools/e2e/dvr_fixture.py --port 18128 --base-url "$DVR_FIXTURE_URL" --mode-file "$DVR_MODE_FILE"
+```
+
+```sh
+python3 tools/e2e/dvr_restart.py --container catchup-e2e --fixture "$DVR_FIXTURE_URL" --mode-file "$DVR_MODE_FILE"
+```
+
+The restart test sends a kill signal to the disposable container during the archive transfer, then starts it again. It also checks a regular DVR recording against the same recording location, metadata settings, and post-processor.
+
+Run the fault tests against that same controlled fixture in a separate session.
+
+```sh
+python3 tools/e2e/dvr_faults.py --container catchup-e2e --fixture "$DVR_FIXTURE_URL" --mode-file "$DVR_MODE_FILE"
+```
+
+The fault tests verify local playback during provider outage, errors for unavailable, expired, and short transfers, and native cancellation with no partial output.
+
+Remove the disposable test server and its test data with `docker rm -f -v catchup-e2e`. Stop the fixtures in their terminals.

@@ -11,7 +11,7 @@ The target is Jellyfin Server and Web 12.4. The plugin owns the archive data and
 - The [Web guide](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/guide/guide.js) limits date selection to the current day and later days. The standard programme playback action selects the live channel.
 - The [server API setup](https://github.com/jellyfin/jellyfin/blob/v12.4/Jellyfin.Server/Extensions/ApiServiceCollectionExtensions.cs) includes plugin controllers.
 
-## Next priority — Catch-up DVR
+## Catch-up DVR
 
 Add a **Record from archive** action for completed programmes in the Live TV guide. When the provider still has the programme, Jellyfin saves a local recording that remains playable after the provider's archive expires.
 

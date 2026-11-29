@@ -32,10 +32,10 @@ def request(path, expected=200, *, body=None, token=None, method=None):
     except HTTPError as error:
         if error.code == expected:
             return None
-        raise AssertionError(f"{req.method} {urlsplit(url).path}: HTTP {error.code}, expected {expected}") from None
+        raise AssertionError(f"{req.get_method()} {urlsplit(url).path}: HTTP {error.code}, expected {expected}") from None
     with response:
         if response.status != expected:
-            raise AssertionError(f"{req.method} {urlsplit(url).path}: HTTP {response.status}, expected {expected}")
+            raise AssertionError(f"{req.get_method()} {urlsplit(url).path}: HTTP {response.status}, expected {expected}")
         content = response.read()
         if content and "json" in response.headers.get("Content-Type", ""):
             return json.loads(content)
@@ -46,8 +46,8 @@ def authenticate(user, password):
     return request("Users/AuthenticateByName", body={"Username": user, "Pw": password})["AccessToken"]
 
 
-def wait_for(get_data, description):
-    deadline = time.monotonic() + 45
+def wait_for(get_data, description, timeout=45):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = get_data()
         if result:

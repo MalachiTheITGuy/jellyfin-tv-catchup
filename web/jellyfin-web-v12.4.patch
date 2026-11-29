@@ -507,7 +507,7 @@ index 0000000..bb7c1c5
 +    max-height: 70vh;
 +}
 diff --git a/src/components/guide/guide.js b/src/components/guide/guide.js
-index 541d8ac..95fdafe 100644
+index 541d8ac..d2d48f2 100644
 --- a/src/components/guide/guide.js
 +++ b/src/components/guide/guide.js
 @@ -31,6 +31,7 @@ import '../../elements/emby-scroller/emby-scroller';
@@ -667,20 +667,22 @@ index 541d8ac..95fdafe 100644
              let accentCssClass = null;
              let displayInnerContent = true;
 
-@@ -539,8 +563,11 @@ function Guide(options) {
+@@ -539,8 +563,13 @@ function Guide(options) {
              }
 
              const isAttribute = endPercent >= 2 ? ' is="emby-programcell"' : '';
-+            const archiveAttributes = program.CatchupProgram ?
-+                ` data-catchup="true" aria-label="${escapeHtml(program.Name)} — ${escapeHtml(globalize.translate(program.CatchupProgram.CanCatchup ? 'PlayFromArchive' : 'RecordFromArchive'))}"` :
-+                '';
++            let archiveAttributes = '';
++            if (program.CatchupProgram) {
++                const action = program.CatchupProgram.CanCatchup ? 'PlayFromArchive' : 'RecordFromArchive';
++                archiveAttributes = ` data-catchup="true" aria-label="${escapeHtml(program.Name)} — ${escapeHtml(globalize.translate(action))}"`;
++            }
 
 -            html += '<button' + isAttribute + ' data-action="' + clickAction + '"' + timerAttributes + ' data-channelid="' + program.ChannelId + '" data-id="' + program.Id + '" data-serverid="' + program.ServerId + '" data-startdate="' + program.StartDate + '" data-enddate="' + program.EndDate + '" data-type="' + program.Type + '" class="' + cssClass + '" style="left:' + startPercent + '%;width:' + endPercent + '%;">';
 +            html += '<button' + isAttribute + archiveAttributes + ' data-action="' + clickAction + '"' + timerAttributes + ' data-channelid="' + program.ChannelId + '" data-id="' + program.Id + '" data-serverid="' + program.ServerId + '" data-startdate="' + program.StartDate + '" data-enddate="' + program.EndDate + '" data-type="' + program.Type + '" class="' + cssClass + '" style="left:' + startPercent + '%;width:' + endPercent + '%;">';
 
              if (displayInnerContent) {
                  const guideProgramNameClass = 'guideProgramName';
-@@ -643,7 +670,7 @@ function Guide(options) {
+@@ -643,7 +672,7 @@ function Guide(options) {
          imageLoader.lazyChildren(channelList);
      }
 
@@ -689,7 +691,7 @@ index 541d8ac..95fdafe 100644
          const listInfo = {
              startIndex: 0
          };
-@@ -651,7 +678,7 @@ function Guide(options) {
+@@ -651,7 +680,7 @@ function Guide(options) {
          const html = [];
 
          for (const channel of channels) {
@@ -698,7 +700,7 @@ index 541d8ac..95fdafe 100644
          }
 
          programGrid.innerHTML = html.join('');
-@@ -693,23 +720,23 @@ function Guide(options) {
+@@ -693,23 +722,23 @@ function Guide(options) {
 
          renderChannelHeaders(context, channels, apiClient);
 
@@ -730,7 +732,7 @@ index 541d8ac..95fdafe 100644
 
          programGrid.scrollTop = 0;
 
-@@ -718,7 +745,7 @@ function Guide(options) {
+@@ -718,7 +747,7 @@ function Guide(options) {
          nativeScrollTo(programGrid, scrollPos, true);
      }
 
@@ -739,7 +741,7 @@ index 541d8ac..95fdafe 100644
          let focusElem;
          if (itemId) {
              focusElem = context.querySelector('[data-id="' + itemId + '"]');
-@@ -739,7 +766,7 @@ function Guide(options) {
+@@ -739,7 +768,7 @@ function Guide(options) {
 
              focusToTimeMs -= startTimeOfDayMs;
 
@@ -748,7 +750,7 @@ index 541d8ac..95fdafe 100644
 
              let programCell = autoFocusParent.querySelector('.programCell');
 
-@@ -836,21 +863,21 @@ function Guide(options) {
+@@ -836,21 +865,21 @@ function Guide(options) {
          }
 
          start = new Date(Math.max(today, start));
@@ -766,20 +768,20 @@ index 541d8ac..95fdafe 100644
 -        if (currentDate) {
 -            date.setTime(currentDate.getTime());
 -        }
+-
+-        date.setHours(nowHours, 0, 0, 0);
 +        const date = currentDate && currentDate >= start && currentDate <= end ?
 +            new Date(currentDate) :
 +            new Date(today);
 +        date.setHours(archiveStart ? 0 : nowHours, 0, 0, 0);
 
--        date.setHours(nowHours, 0, 0, 0);
--
 -        let startTimeOfDayMs = (start.getHours() * 60 * 60 * 1000);
 -        startTimeOfDayMs += start.getMinutes() * 60 * 1000;
 +        const startTimeOfDayMs = date.getHours() * 60 * 60 * 1000;
 
          while (start <= end) {
              const isActive = date.getDate() === start.getDate() && date.getMonth() === start.getMonth() && date.getFullYear() === start.getFullYear();
-@@ -874,17 +901,41 @@ function Guide(options) {
+@@ -874,17 +903,41 @@ function Guide(options) {
              scrollToTimeMs += 30 * 60 * 1000;
          }
 
@@ -824,7 +826,7 @@ index 541d8ac..95fdafe 100644
          });
      }
 
-@@ -1133,7 +1184,55 @@ function Guide(options) {
+@@ -1133,7 +1186,55 @@ function Guide(options) {
          passive: true
      });
 
@@ -881,7 +883,7 @@ index 541d8ac..95fdafe 100644
 
      guideContext.querySelector('.btnNextPage').addEventListener('click', function () {
          currentStartIndex += currentChannelLimit;
-@@ -1162,6 +1261,12 @@ function Guide(options) {
+@@ -1162,6 +1263,12 @@ function Guide(options) {
              const date = new Date();
              date.setTime(parseInt(tabButton.getAttribute('data-date'), 10));
 
