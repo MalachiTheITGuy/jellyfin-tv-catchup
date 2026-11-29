@@ -26,10 +26,16 @@ public sealed class LiveTvSourceDiscovery(
         var sources = new List<CatchupSourceConfiguration>();
         var failed = false;
         using var client = clients.CreateClient(CatchupHistory.HttpClientName);
-        foreach (var tuner in options.TunerHosts.Where(tuner => string.Equals(tuner.Type, "m3u", StringComparison.OrdinalIgnoreCase)))
+        var tuners = options.TunerHosts.Where(tuner => string.Equals(tuner.Type, "m3u", StringComparison.OrdinalIgnoreCase)).ToArray();
+        logger.LogInformation("Catch-up discovery found {TunerCount} M3U tuners and {ChannelCount} indexed Live TV channel IDs.",
+            tuners.Length, channels.Count);
+        for (var ordinal = 0; ordinal < tuners.Length; ordinal++)
         {
+            var tuner = tuners[ordinal];
+            var number = ordinal + 1;
             if (!SourceAddress.TryParse(tuner.Url, out var playlist))
             {
+                logger.LogInformation("Catch-up tuner {TunerNumber}: expected an HTTP or HTTPS M3U URL.", number);
                 continue;
             }
 
@@ -39,7 +45,7 @@ public sealed class LiveTvSourceDiscovery(
                 && SourceAddress.TryParse(guide.Path, out _)).ToArray();
             if (guides.Length != 1)
             {
-                logger.LogInformation("Catch-up auto-configuration needs one XMLTV source assigned to each M3U tuner.");
+                logger.LogInformation("Catch-up tuner {TunerNumber}: found {GuideCount} assigned HTTP or HTTPS XMLTV guides; expected one.", number, guides.Length);
                 continue;
             }
 
@@ -50,7 +56,9 @@ public sealed class LiveTvSourceDiscovery(
                 using var response = await client.GetAsync(playlist, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 await response.Content.LoadIntoBufferAsync(8 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
-                var entries = CatchupPlaylist.Read(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false), playlist);
+                var rejections = new Dictionary<string, int>(StringComparer.Ordinal);
+                var entries = CatchupPlaylist.Read(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false), playlist,
+                    reason => rejections[reason] = rejections.GetValueOrDefault(reason) + 1);
                 // Jellyfin 12.4 derives the M3U external ID from both the tuner URL and the stream URL.
                 var prefix = "m3u_" + tuner.Url.GetMD5().ToString("N", CultureInfo.InvariantCulture);
                 var mappings = new List<CatchupChannelMapping>();
@@ -67,6 +75,11 @@ public sealed class LiveTvSourceDiscovery(
                     }
                 }
 
+                logger.LogInformation(
+                    "Catch-up tuner {TunerNumber}: {SupportedCount} supported playlist entries, {MappedCount} matched to Jellyfin, skipped: {Reasons}.",
+                    number, entries.Count, mappings.Count, rejections.Count == 0 ? "none" :
+                    string.Join(", ", rejections.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key}={pair.Value}")));
+
                 if (mappings.Count > 0)
                 {
                     sources.Add(new CatchupSourceConfiguration
@@ -82,7 +95,7 @@ public sealed class LiveTvSourceDiscovery(
                 && failure is IOException or InvalidDataException or HttpRequestException or OperationCanceledException)
             {
                 failed = true;
-                logger.LogWarning("Catch-up could not read one existing M3U tuner ({ErrorType}).", failure.GetType().Name);
+                logger.LogWarning("Catch-up could not read existing M3U tuner {TunerNumber} ({ErrorType}).", number, failure.GetType().Name);
             }
         }
 

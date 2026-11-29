@@ -76,24 +76,6 @@ ffplay "http://127.0.0.1:8097/archive.ts?utc=${start}&duration=60"
 
 Run the plugin tests with `dotnet test -c Release`. See the [end-to-end test instructions](tools/e2e/README.md) for the real server and browser tests.
 
-## Browse archive dates on stock Jellyfin Web
-
-The plugin serves a separate **TV Archive** page at `/Catchup/Archive`. Sign in with a Jellyfin account that has Live TV access, then select a channel and a local date. The earliest date comes from the retained XMLTV history. The standard guide continues to use its own date range.
-
-Users with Live TV recording management can select **Record** on a completed programme. The stock plugin build manages the recording job and saves the completed file to Jellyfin's recording folder. Open **Live TV → Recordings** in Jellyfin after the file has been indexed. Use the [native DVR patch](server/README.md) if archive jobs must appear in the native timer schedule.
-
-To add the archive to the menu, edit `config.json` in the deployed Jellyfin Web directory. Append this entry to the existing `menuLinks` array.
-
-```json
-{
-  "name": "TV Archive",
-  "icon": "history",
-  "url": "../Catchup/Archive"
-}
-```
-
-The relative URL preserves the server base path. Reload Jellyfin Web after editing its configuration. The menu opens the archive in a new tab with its own Jellyfin session.
-
 ## Integrate catch-up in the stock Web guide
 
 To override the default, set this option in the plugin's `Jellyfin.Plugin.TvCatchup.xml` configuration, inside the `CatchupConfiguration` element.
@@ -104,6 +86,6 @@ To override the default, set this option in the plugin's `Jellyfin.Plugin.TvCatc
 
 Restart Jellyfin and reload Web. The plugin adds its script when the server sends the built-in Web start page. This requires the Web client hosted by that Jellyfin server. The installed Web files stay on disk in their original form.
 
-Open **Live TV → Guide** and select an earlier day from the standard date bar. A programme that still has a native Jellyfin ID opens the existing details dialog. A programme from the archive alone opens a matching dialog. The actions use the current Jellyfin Web session. Use this integration with the stock Web client. The separate **TV Archive** page continues to work.
+Open **Live TV → Guide** and select an earlier day from the standard date bar. A programme that still has a native Jellyfin ID opens the existing details dialog. A programme from the archive alone opens a matching dialog. The actions use the current Jellyfin Web session. Use this integration with the stock Web client.
 
 The integration uses the guide controls in Web 12.4. After a Web upgrade, check the date selection and the programme actions before enabling it again.

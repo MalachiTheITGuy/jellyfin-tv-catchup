@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -5,7 +6,7 @@ namespace Jellyfin.Plugin.TvCatchup.Sources;
 
 internal static partial class CatchupPlaylist
 {
-    public static Dictionary<string, PlaylistChannel> Read(string playlist, Uri archiveOrigin)
+    public static Dictionary<string, PlaylistChannel> Read(string playlist, Uri archiveOrigin, Action<string>? skipped = null)
     {
         using var lines = new StringReader(playlist);
         if (lines.ReadLine() is not { } header ||
@@ -18,8 +19,9 @@ internal static partial class CatchupPlaylist
         var seen = new HashSet<string>(StringComparer.Ordinal);
         Dictionary<string, string>? attributes = null;
         var hasChannel = false;
-        while (lines.ReadLine() is { } line)
+        while (lines.ReadLine() is { } rawLine)
         {
+            var line = rawLine.Trim();
             if (line.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
             {
                 if (attributes is not null)
@@ -36,7 +38,7 @@ internal static partial class CatchupPlaylist
                 continue;
             }
 
-            AddChannel(attributes, line.Trim(), archiveOrigin, channels, seen);
+            AddChannel(attributes, line, archiveOrigin, channels, seen, skipped);
             hasChannel = true;
             attributes = null;
         }
@@ -54,29 +56,57 @@ internal static partial class CatchupPlaylist
         string streamUrl,
         Uri archiveOrigin,
         Dictionary<string, PlaylistChannel> channels,
-        HashSet<string> seen)
+        HashSet<string> seen,
+        Action<string>? skipped)
     {
         if (!attributes.TryGetValue("tvg-id", out var id) || string.IsNullOrWhiteSpace(id))
         {
+            skipped?.Invoke("missing-tvg-id");
             return;
         }
 
         if (!seen.Add(id))
         {
             channels.Remove(id);
+            skipped?.Invoke("duplicate-tvg-id");
             return;
         }
 
-        if (attributes.TryGetValue("catchup", out var mode)
-            && string.Equals(mode, "default", StringComparison.OrdinalIgnoreCase)
-            && attributes.TryGetValue("catchup-days", out var daysValue)
-            && int.TryParse(daysValue, NumberStyles.None, CultureInfo.InvariantCulture, out var days)
-            && days is > 0 and <= 365
-            && attributes.TryGetValue("catchup-source", out var template)
-            && IsProgrammeTemplate(template, archiveOrigin))
+        if (!attributes.TryGetValue("catchup", out var mode))
         {
-            channels.Add(id, new PlaylistChannel(template, days, streamUrl));
+            skipped?.Invoke(attributes.ContainsKey("timeshift") || attributes.ContainsKey("tvg-rec") || attributes.ContainsKey("catchup-source")
+                ? "other-archive-metadata" : "no-catchup-metadata");
+            return;
         }
+
+        if (!string.Equals(mode, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            skipped?.Invoke("unsupported-catchup-mode");
+            return;
+        }
+
+        if (!attributes.TryGetValue("catchup-days", out var daysValue)
+            || !int.TryParse(daysValue, NumberStyles.None, CultureInfo.InvariantCulture, out var days)
+            || days is <= 0 or > 365)
+        {
+            skipped?.Invoke("invalid-catchup-days");
+            return;
+        }
+
+        if (!attributes.TryGetValue("catchup-source", out var template)
+            || !TryGetProgrammeTemplateAddress(template, out var archiveAddress))
+        {
+            skipped?.Invoke("invalid-or-unsupported-catchup-source");
+            return;
+        }
+
+        if (!SourceAddress.SameOrigin(archiveAddress, archiveOrigin))
+        {
+            skipped?.Invoke("archive-uses-different-origin");
+            return;
+        }
+
+        channels.Add(id, new PlaylistChannel(template, days, streamUrl));
     }
 
     private static Dictionary<string, string> ReadAttributes(ReadOnlySpan<char> line)
@@ -109,8 +139,9 @@ internal static partial class CatchupPlaylist
         return attributes;
     }
 
-    private static bool IsProgrammeTemplate(string template, Uri archiveOrigin)
+    private static bool TryGetProgrammeTemplateAddress(string template, [NotNullWhen(true)] out Uri? address)
     {
+        address = null;
         if (!template.Contains("{utc}", StringComparison.Ordinal)
             || !template.Contains("{duration}", StringComparison.Ordinal))
         {
@@ -132,8 +163,7 @@ internal static partial class CatchupPlaylist
 
         var expanded = template.Replace("{utc}", "0", StringComparison.Ordinal)
             .Replace("{duration}", "60", StringComparison.Ordinal);
-        return expanded.AsSpan().IndexOfAny('{', '}') < 0 && SourceAddress.TryParse(expanded, out var address)
-            && SourceAddress.SameOrigin(address, archiveOrigin);
+        return expanded.AsSpan().IndexOfAny('{', '}') < 0 && SourceAddress.TryParse(expanded, out address);
     }
 
     [GeneratedRegex("""
