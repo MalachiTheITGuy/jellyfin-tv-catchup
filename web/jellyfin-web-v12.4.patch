@@ -1,0 +1,811 @@
+diff --git a/src/components/guide/catchupGuide.js b/src/components/guide/catchupGuide.js
+new file mode 100644
+index 0000000..1d5519d
+--- /dev/null
++++ b/src/components/guide/catchupGuide.js
+@@ -0,0 +1,94 @@
++export function guideDayEnd(start, useCalendarDay) {
++    if (!useCalendarDay) {
++        return new Date(start.getTime() + 86400000);
++    }
++
++    const end = new Date(start);
++    end.setHours(0, 0, 0, 0);
++    end.setDate(end.getDate() + 1);
++    return end;
++}
++
++export function getCatchupWindow(apiClient) {
++    return apiClient.getJSON(apiClient.getUrl('Catchup/Window'))
++        .then(result => {
++            const start = Date.parse(result.StartDate);
++            return Number.isFinite(start) && start < Date.now() ? new Date(start) : null;
++        })
++        .catch(() => null);
++}
++
++export function getCatchupPrograms(apiClient, channelIds, start, end) {
++    if (!channelIds) {
++        return Promise.resolve([]);
++    }
++
++    const ids = channelIds.split(',');
++    const groups = [];
++    // Keep the URL below the request-line limit for large channel lists.
++    const groupSize = 40;
++    for (let i = 0; i < ids.length; i += groupSize) {
++        groups.push(apiClient.getJSON(apiClient.getUrl('Catchup/Guide', {
++            channelIds: ids.slice(i, i + groupSize).join(','),
++            start: start.toISOString(),
++            end: end.toISOString()
++        })).then(result => result.Items || []).catch(() => []));
++    }
++
++    return Promise.all(groups).then(results => results.flat());
++}
++
++function channelKey(id) {
++    return id.toLowerCase().replace(/-/g, '');
++}
++
++function programKey(program) {
++    return `${channelKey(program.ChannelId)}:${Date.parse(program.StartDate)}`;
++}
++
++export function mergeCatchupPrograms(programs, archives, channels, serverId) {
++    const visibleChannels = new Map(channels.map(channel => [channelKey(channel.Id), channel.Id]));
++    const remaining = new Map(archives.filter(archive => archive.CanCatchup)
++        .map(archive => [programKey(archive), archive]));
++    const merged = programs.map(program => {
++        const key = programKey(program);
++        const archive = remaining.get(key);
++        if (!archive) {
++            return program;
++        }
++
++        remaining.delete(key);
++        return { ...program, CatchupProgram: archive };
++    });
++
++    for (const archive of remaining.values()) {
++        const channelId = visibleChannels.get(channelKey(archive.ChannelId));
++        if (channelId) {
++            merged.push({ ...archive, ChannelId: channelId, CatchupProgram: archive, ServerId: serverId });
++        }
++    }
++
++    return merged;
++}
++
++export function startCatchupPlayback(apiClient, programId) {
++    return apiClient.ajax({
++        url: apiClient.getUrl(`Catchup/Playback/${encodeURIComponent(programId)}`),
++        type: 'POST',
++        dataType: 'json'
++    }).then(result => {
++        if (!/^[a-f0-9]{64}$/i.test(result.Token)
++            || result.Url !== `Catchup/Media/${result.Token}/index.m3u8`) {
++            throw new Error('Invalid archive playback path');
++        }
++
++        return { url: apiClient.getUrl(result.Url), token: result.Token };
++    });
++}
++
++export function stopCatchupPlayback(apiClient, token) {
++    return apiClient.ajax({
++        url: apiClient.getUrl(`Catchup/Playback/${token}`),
++        type: 'DELETE'
++    });
++}
+diff --git a/src/components/guide/catchupGuide.test.js b/src/components/guide/catchupGuide.test.js
+new file mode 100644
+index 0000000..2fc9e4e
+--- /dev/null
++++ b/src/components/guide/catchupGuide.test.js
+@@ -0,0 +1,131 @@
++import { describe, expect, it, vi } from 'vitest';
++import {
++    getCatchupPrograms,
++    getCatchupWindow,
++    guideDayEnd,
++    mergeCatchupPrograms,
++    startCatchupPlayback,
++    stopCatchupPlayback
++} from './catchupGuide';
++
++const token = 'a'.repeat(64);
++const path = `Catchup/Media/${token}/index.m3u8`;
++
++function makeApiClient() {
++    return {
++        ajax: vi.fn(),
++        getJSON: vi.fn(),
++        getUrl: vi.fn(name => `https://example.com/jellyfin/${name}`)
++    };
++}
++
++describe('archive calendar dates', () => {
++    it('uses the next local midnight on a short or long day', () => {
++        vi.stubEnv('TZ', 'Europe/Warsaw');
++        try {
++            const hour = 60 * 60 * 1000;
++            for (const [startDate, expectedLength] of [[new Date(2026, 2, 29), 23], [new Date(2026, 9, 25), 25]]) {
++                const end = guideDayEnd(startDate, true);
++                expect(end.getHours()).toBe(0);
++                expect(end - startDate).toBe(expectedLength * hour);
++                expect(guideDayEnd(startDate, false) - startDate).toBe(24 * hour);
++            }
++        } finally {
++            vi.unstubAllEnvs();
++        }
++    });
++});
++
++describe('the archive guide', () => {
++    it('keeps native programs if the plugin is unavailable', async () => {
++        const api = makeApiClient();
++        api.getJSON.mockRejectedValue(new Error('404'));
++        const start = new Date('2026-11-28T00:00:00Z');
++        const end = new Date('2026-11-29T00:00:00Z');
++        const programs = [{ Id: 'native', ChannelId: '1', StartDate: start.toISOString() }];
++
++        await expect(getCatchupWindow(api)).resolves.toBeNull();
++        const archives = await getCatchupPrograms(api, '1', start, end);
++        expect(mergeCatchupPrograms(programs, archives, [{ Id: '1' }], 'server')).toStrictEqual(programs);
++    });
++
++    it('requests the selected dates and visible channels', async () => {
++        const api = makeApiClient();
++        const start = new Date('2026-11-28T00:00:00+02:00');
++        const end = new Date('2026-11-29T00:00:00+02:00');
++        api.getJSON.mockResolvedValue({ Items: [] });
++
++        await getCatchupPrograms(api, 'first,second', start, end);
++        expect(api.getUrl).toHaveBeenCalledWith('Catchup/Guide', {
++            channelIds: 'first,second',
++            start: '2026-11-27T22:00:00.000Z',
++            end: '2026-11-28T22:00:00.000Z'
++        });
++    });
++
++    it('splits a large channel page into short requests', async () => {
++        const api = makeApiClient();
++        const start = new Date('2026-11-28T00:00:00Z');
++        const end = new Date('2026-11-29T00:00:00Z');
++        const channels = Array.from({ length: 41 }, (_, i) => String(i));
++        api.getJSON.mockResolvedValueOnce({ Items: ['first'] }).mockResolvedValueOnce({ Items: ['last'] });
++
++        await expect(getCatchupPrograms(api, channels.join(','), start, end)).resolves.toStrictEqual(['first', 'last']);
++        expect(api.getUrl).toHaveBeenCalledTimes(2);
++        expect(api.getUrl).toHaveBeenLastCalledWith('Catchup/Guide', expect.objectContaining({ channelIds: '40' }));
++    });
++
++    it('matches programs with the same channel and start in UTC', () => {
++        const channelId = 'd5d465dbb681477f8d3ace6a081dd007';
++        const otherId = '66bf39eeacba48c3a07f91f4a887b45e';
++        const channels = [{ Id: channelId }, { Id: otherId }];
++        const native = { Id: 'native', ChannelId: channelId, StartDate: '2026-11-28T00:00:00Z', TimerId: 'timer' };
++        const archive = {
++            Id: 'archive',
++            ChannelId: 'D5D465DB-B681-477F-8D3A-CE6A081DD007',
++            StartDate: '2026-11-27T23:30:00-00:30',
++            CanCatchup: true
++        };
++        const other = { ...archive, Id: 'other', ChannelId: '66bf39ee-acba-48c3-a07f-91f4a887b45e' };
++
++        expect(mergeCatchupPrograms([native], [archive, other], channels, 'server')).toStrictEqual([
++            { ...native, CatchupProgram: archive },
++            { ...other, ChannelId: otherId, CatchupProgram: other, ServerId: 'server' }
++        ]);
++    });
++
++    it('does not add an unavailable archive program', () => {
++        const archive = { Id: 'archive', ChannelId: '1', CanCatchup: false };
++        expect(mergeCatchupPrograms([], [archive], [{ Id: '1' }], 'server')).toStrictEqual([]);
++    });
++});
++
++describe('archive playback', () => {
++    it('has a scoped Jellyfin media URL and can close the session', async () => {
++        const api = makeApiClient();
++        api.ajax.mockResolvedValueOnce({ Url: path, Token: token });
++
++        const session = await startCatchupPlayback(api, 'program');
++        expect(session.url).toBe(`https://example.com/jellyfin/${path}`);
++        expect(api.ajax).toHaveBeenNthCalledWith(1, {
++            url: 'https://example.com/jellyfin/Catchup/Playback/program',
++            type: 'POST',
++            dataType: 'json'
++        });
++
++        await stopCatchupPlayback(api, session.token);
++        expect(api.ajax).toHaveBeenNthCalledWith(2, {
++            url: `https://example.com/jellyfin/Catchup/Playback/${token}`,
++            type: 'DELETE'
++        });
++    });
++
++    it('rejects an absolute URL and a link for a different token', async () => {
++        const api = makeApiClient();
++        api.ajax.mockResolvedValueOnce({ Url: `https://example.net/${path}`, Token: token });
++        api.ajax.mockResolvedValueOnce({ Url: path, Token: 'b'.repeat(64) });
++
++        await expect(startCatchupPlayback(api, 'program')).rejects.toThrow();
++        await expect(startCatchupPlayback(api, 'program')).rejects.toThrow();
++    });
++});
+diff --git a/src/components/guide/catchupPlayer.js b/src/components/guide/catchupPlayer.js
+new file mode 100644
+index 0000000..d579543
+--- /dev/null
++++ b/src/components/guide/catchupPlayer.js
+@@ -0,0 +1,152 @@
++import globalize from '../../lib/globalize';
++import dialogHelper from '../dialogHelper/dialogHelper';
++import layoutManager from '../layoutManager';
++import { playbackManager } from '../playback/playbackmanager';
++import { startCatchupPlayback, stopCatchupPlayback } from './catchupGuide';
++import './catchupPlayer.scss';
++
++export default function showCatchupPlayer(apiClient, program, nativeProgramId) {
++    const dialog = dialogHelper.createDialog({
++        size: layoutManager.tv ? 'fullscreen' : 'medium',
++        removeOnClose: true,
++        scrollY: false,
++        autoFocus: true
++    });
++    dialog.classList.add('catchupDialog');
++    dialog.setAttribute('aria-label', program.Name);
++    dialog.innerHTML = globalize.translateHtml(
++        '<h2 class="catchupTitle"></h2>'
++        + '<p class="catchupOverview"></p>'
++        + '<video class="catchupVideo hide" controls playsinline></video>'
++        + '<p class="catchupError hide" role="alert">${ErrorDefault}</p>'
++        + '<button is="emby-button" type="button" class="catchupPlay">${PlayFromArchive}</button>'
++        + '<button is="emby-button" type="button" class="catchupDetails hide">${ItemDetails}</button>'
++        + '<button is="emby-button" type="button" class="catchupClose">${ButtonClose}</button>',
++        'core'
++    );
++
++    dialog.querySelector('.catchupTitle').textContent = program.Name;
++    const overview = dialog.querySelector('.catchupOverview');
++    overview.textContent = program.Overview || '';
++    overview.classList.toggle('hide', !program.Overview);
++
++    const video = dialog.querySelector('.catchupVideo');
++    video.setAttribute('aria-label', program.Name);
++    const play = dialog.querySelector('.catchupPlay');
++    const close = dialog.querySelector('.catchupClose');
++    const error = dialog.querySelector('.catchupError');
++    let hls;
++    let session;
++    let closed = false;
++
++    function seekToStart() {
++        video.currentTime = 0;
++    }
++
++    function disposeMedia() {
++        if (session) {
++            const { token } = session;
++            session = null;
++            stopCatchupPlayback(apiClient, token).catch(() => undefined);
++        }
++
++        video.removeEventListener('loadedmetadata', seekToStart);
++        const player = hls;
++        hls = null;
++        player?.destroy();
++        video.removeAttribute('src');
++        video.load();
++    }
++
++    function closePlayer() {
++        if (!closed) {
++            closed = true;
++            disposeMedia();
++        }
++    }
++
++    function showPlaybackError() {
++        if (closed) {
++            return;
++        }
++
++        disposeMedia();
++        video.classList.add('hide');
++        error.classList.remove('hide');
++        play.disabled = false;
++        play.focus();
++    }
++
++    video.addEventListener('error', showPlaybackError);
++    close.addEventListener('click', () => {
++        closePlayer();
++        dialogHelper.close(dialog);
++    });
++    dialog.addEventListener('closing', closePlayer, { once: true });
++
++    if (nativeProgramId) {
++        const details = dialog.querySelector('.catchupDetails');
++        details.classList.remove('hide');
++        details.addEventListener('click', () => {
++            video.pause();
++            import('../recordingcreator/recordingcreator').then(({ default: recordingCreator }) => {
++                if (!closed) {
++                    recordingCreator.show(nativeProgramId, apiClient.serverId());
++                }
++            });
++        });
++    }
++
++    play.addEventListener('click', async () => {
++        play.disabled = true;
++        error.classList.add('hide');
++
++        try {
++            session = await startCatchupPlayback(apiClient, program.Id);
++            if (closed) {
++                disposeMedia();
++                return;
++            }
++            const { url } = session;
++
++            if (playbackManager.isPlaying()) {
++                await playbackManager.stop();
++            }
++
++            if (closed) {
++                return;
++            }
++
++            const { default: Hls } = await import('hls.js/dist/hls.js');
++            if (closed) {
++                return;
++            }
++
++            if (Hls.isSupported()) {
++                hls = new Hls({ startPosition: 0 });
++                hls.on(Hls.Events.ERROR, (_, data) => {
++                    if (data.fatal) {
++                        showPlaybackError();
++                    }
++                });
++                hls.loadSource(url);
++                hls.attachMedia(video);
++            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
++                video.addEventListener('loadedmetadata', seekToStart, { once: true });
++                video.src = url;
++            } else {
++                showPlaybackError();
++                return;
++            }
++
++            video.classList.remove('hide');
++            video.focus();
++            // The browser can require a second action after the playback request.
++            video.play().catch(() => undefined);
++        } catch {
++            showPlaybackError();
++        }
++    });
++
++    return dialogHelper.open(dialog).finally(closePlayer);
++}
+diff --git a/src/components/guide/catchupPlayer.scss b/src/components/guide/catchupPlayer.scss
+new file mode 100644
+index 0000000..bb7c1c5
+--- /dev/null
++++ b/src/components/guide/catchupPlayer.scss
+@@ -0,0 +1,10 @@
++.catchupDialog {
++    box-sizing: border-box;
++    padding: 1em;
++}
++
++.catchupVideo {
++    display: block;
++    width: 100%;
++    max-height: 70vh;
++}
+diff --git a/src/components/guide/guide.js b/src/components/guide/guide.js
+index 541d8ac..2232502 100644
+--- a/src/components/guide/guide.js
++++ b/src/components/guide/guide.js
+@@ -31,6 +31,7 @@ import '../../elements/emby-scroller/emby-scroller';
+ import '../../styles/flexstyles.scss';
+ import 'webcomponents.js/webcomponents-lite';
+
++import { getCatchupPrograms, getCatchupWindow, guideDayEnd, mergeCatchupPrograms } from './catchupGuide';
+ import template from './tvguide.template.html';
+
+ function showViewSettings(instance) {
+@@ -144,6 +145,9 @@ function Guide(options) {
+     const msPerDay = 86400000;
+
+     let currentDate;
++    let archiveStart;
++    let archiveDialogOpen = false;
++    let requestId = 0;
+     let currentStartIndex = 0;
+     let currentChannelLimit = 0;
+     let autoRefreshInterval;
+@@ -169,6 +173,7 @@ function Guide(options) {
+     };
+
+     self.destroy = function () {
++        requestId++;
+         stopAutoRefresh();
+
+         if (self._wsUnsubscribers) {
+@@ -179,6 +184,7 @@ function Guide(options) {
+         }
+
+         setScrollEvents(options.element, false);
++        inputManager.off(programGrid, onProgramCommand);
+         itemShortcuts.off(options.element);
+         items = {};
+     };
+@@ -189,7 +195,7 @@ function Guide(options) {
+         const intervalMs = 60000 * 15; // (minutes)
+
+         autoRefreshInterval = setInterval(function () {
+-            self.refresh();
++            reloadPage(options.element);
+         }, intervalMs);
+     }
+
+@@ -221,6 +227,7 @@ function Guide(options) {
+     }
+
+     function reloadGuide(context, newStartDate, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs, focusProgramOnRender) {
++        const currentRequest = ++requestId;
+         const apiClient = ServerConnections.getApiClient(options.serverId);
+
+         const channelQuery = {
+@@ -281,12 +288,10 @@ function Guide(options) {
+             channelQuery.SortOrder = null;
+         }
+
+-        let date = newStartDate;
+-        // Add one second to avoid getting programs that are just ending
+-        date = new Date(date.getTime() + 1000);
+-
+-        // Subtract to avoid getting programs that are starting when the grid ends
+-        const nextDay = new Date(date.getTime() + msPerDay - 2000);
++        const endDate = guideDayEnd(newStartDate, Boolean(archiveStart));
++        // Exclude programs that end at the start or start at the end of the grid.
++        const date = new Date(newStartDate.getTime() + 1000);
++        const nextDay = new Date(endDate.getTime() - 1000);
+
+         // Normally we'd want to just let responsive css handle this,
+         // but since mobile browsers are often underpowered,
+@@ -303,6 +308,10 @@ function Guide(options) {
+         };
+
+         apiClient.getLiveTvChannels(channelQuery).then(function (channelsResult) {
++            if (currentRequest !== requestId) {
++                return;
++            }
++
+             const btnPreviousPage = context.querySelector('.btnPreviousPage');
+             const btnNextPage = context.querySelector('.btnNextPage');
+
+@@ -352,13 +361,26 @@ function Guide(options) {
+                 programQuery.Fields = programFields.join('');
+             }
+
+-            apiClient.getLiveTvPrograms(programQuery).then(function (programsResult) {
+-                const guideOptions = { focusProgramOnRender, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs };
+-
+-                renderGuide(context, date, channelsResult.Items, programsResult.Items, renderOptions, guideOptions, apiClient);
+-
+-                hideLoading();
++            const archive = archiveStart && newStartDate < new Date() && endDate > archiveStart ?
++                getCatchupPrograms(apiClient, programQuery.channelIds, newStartDate, endDate) :
++                Promise.resolve([]);
++
++            return Promise.all([
++                programQuery.channelIds ? apiClient.getLiveTvPrograms(programQuery) : Promise.resolve({ Items: [] }),
++                archive
++            ]).then(function ([programsResult, archivePrograms]) {
++                if (currentRequest === requestId) {
++                    const guideOptions = { endDate, focusProgramOnRender, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs };
++                    const programs = mergeCatchupPrograms(programsResult.Items, archivePrograms, channelsResult.Items, options.serverId);
++                    renderGuide(context, newStartDate, channelsResult.Items, programs, renderOptions, guideOptions, apiClient);
++                }
+             });
++        }).catch(error => {
++            console.error('[guide] Could not load programs', error);
++        }).finally(() => {
++            if (currentRequest === requestId) {
++                hideLoading();
++            }
+         });
+     }
+
+@@ -382,8 +404,10 @@ function Guide(options) {
+
+         html += '<div class="timeslotHeadersInner">';
+
++        const cellCount = Math.ceil((endDateTime - startDate) / cellDurationMs);
++        const width = 100 / cellCount;
+         while (startDate.getTime() < endDateTime) {
+-            html += '<div class="timeslotHeader">';
++            html += `<div class="timeslotHeader" style="width:${width}%;">`;
+
+             html += getDisplayTime(startDate);
+             html += '</div>';
+@@ -439,11 +463,11 @@ function Guide(options) {
+         return '<span class="material-icons programIcon timerIcon fiber_manual_record" aria-hidden="true"></span>';
+     }
+
+-    function getChannelProgramsHtml(context, date, channel, programs, programOptions, listInfo) {
++    function getChannelProgramsHtml(context, date, channel, programs, programOptions, listInfo, dayDurationMs) {
+         let html = '';
+
+         const startMs = date.getTime();
+-        const endMs = startMs + msPerDay - 1;
++        const endMs = startMs + dayDurationMs - 1;
+
+         const outerCssClass = layoutManager.tv ? 'channelPrograms channelPrograms-tv' : 'channelPrograms';
+
+@@ -492,15 +516,15 @@ function Guide(options) {
+             items[program.Id] = program;
+
+             const renderStartMs = Math.max(startDateLocalMs, startMs);
+-            let startPercent = (startDateLocalMs - startMs) / msPerDay;
++            let startPercent = (startDateLocalMs - startMs) / dayDurationMs;
+             startPercent *= 100;
+             startPercent = Math.max(startPercent, 0);
+
+             const renderEndMs = Math.min(endDateLocalMs, endMs);
+-            let endPercent = (renderEndMs - renderStartMs) / msPerDay;
++            let endPercent = (renderEndMs - renderStartMs) / dayDurationMs;
+             endPercent *= 100;
+
+-            let cssClass = 'programCell itemAction';
++            let cssClass = program.CatchupProgram?.Id === program.Id ? 'programCell' : 'programCell itemAction';
+             let accentCssClass = null;
+             let displayInnerContent = true;
+
+@@ -539,8 +563,11 @@ function Guide(options) {
+             }
+
+             const isAttribute = endPercent >= 2 ? ' is="emby-programcell"' : '';
++            const archiveAttributes = program.CatchupProgram ?
++                ` data-catchup="true" aria-label="${escapeHtml(program.Name)} — ${escapeHtml(globalize.translate('PlayFromArchive'))}"` :
++                '';
+
+-            html += '<button' + isAttribute + ' data-action="' + clickAction + '"' + timerAttributes + ' data-channelid="' + program.ChannelId + '" data-id="' + program.Id + '" data-serverid="' + program.ServerId + '" data-startdate="' + program.StartDate + '" data-enddate="' + program.EndDate + '" data-type="' + program.Type + '" class="' + cssClass + '" style="left:' + startPercent + '%;width:' + endPercent + '%;">';
++            html += '<button' + isAttribute + archiveAttributes + ' data-action="' + clickAction + '"' + timerAttributes + ' data-channelid="' + program.ChannelId + '" data-id="' + program.Id + '" data-serverid="' + program.ServerId + '" data-startdate="' + program.StartDate + '" data-enddate="' + program.EndDate + '" data-type="' + program.Type + '" class="' + cssClass + '" style="left:' + startPercent + '%;width:' + endPercent + '%;">';
+
+             if (displayInnerContent) {
+                 const guideProgramNameClass = 'guideProgramName';
+@@ -643,7 +670,7 @@ function Guide(options) {
+         imageLoader.lazyChildren(channelList);
+     }
+
+-    function renderPrograms(context, date, channels, programs, programOptions) {
++    function renderPrograms(context, date, channels, programs, programOptions, dayDurationMs) {
+         const listInfo = {
+             startIndex: 0
+         };
+@@ -651,7 +678,7 @@ function Guide(options) {
+         const html = [];
+
+         for (const channel of channels) {
+-            html.push(getChannelProgramsHtml(context, date, channel, programs, programOptions, listInfo));
++            html.push(getChannelProgramsHtml(context, date, channel, programs, programOptions, listInfo, dayDurationMs));
+         }
+
+         programGrid.innerHTML = html.join('');
+@@ -693,23 +720,23 @@ function Guide(options) {
+
+         renderChannelHeaders(context, channels, apiClient);
+
+-        const startDate = date;
+-        const endDate = new Date(startDate.getTime() + msPerDay);
+-        context.querySelector('.timeslotHeaders').innerHTML = getTimeslotHeadersHtml(startDate, endDate);
++        const { endDate } = guideOptions;
++        const dayDurationMs = endDate - date;
++        context.querySelector('.timeslotHeaders').innerHTML = getTimeslotHeadersHtml(date, endDate);
+         items = {};
+-        renderPrograms(context, date, channels, programs, renderOptions);
++        renderPrograms(context, date, channels, programs, renderOptions, dayDurationMs);
+
+         if (guideOptions.focusProgramOnRender) {
+-            focusProgram(context, itemId, channelRowId, guideOptions.focusToTimeMs, guideOptions.startTimeOfDayMs);
++            focusProgram(context, itemId, channelRowId, guideOptions.focusToTimeMs, guideOptions.startTimeOfDayMs, dayDurationMs);
+         }
+
+-        scrollProgramGridToTimeMs(context, guideOptions.scrollToTimeMs, guideOptions.startTimeOfDayMs);
++        scrollProgramGridToTimeMs(context, guideOptions.scrollToTimeMs, guideOptions.startTimeOfDayMs, dayDurationMs);
+     }
+
+-    function scrollProgramGridToTimeMs(context, scrollToTimeMs, startTimeOfDayMs) {
++    function scrollProgramGridToTimeMs(context, scrollToTimeMs, startTimeOfDayMs, dayDurationMs) {
+         scrollToTimeMs -= startTimeOfDayMs;
+
+-        const pct = scrollToTimeMs / msPerDay;
++        const pct = scrollToTimeMs / dayDurationMs;
+
+         programGrid.scrollTop = 0;
+
+@@ -718,7 +745,7 @@ function Guide(options) {
+         nativeScrollTo(programGrid, scrollPos, true);
+     }
+
+-    function focusProgram(context, itemId, channelRowId, focusToTimeMs, startTimeOfDayMs) {
++    function focusProgram(context, itemId, channelRowId, focusToTimeMs, startTimeOfDayMs, dayDurationMs) {
+         let focusElem;
+         if (itemId) {
+             focusElem = context.querySelector('[data-id="' + itemId + '"]');
+@@ -739,7 +766,7 @@ function Guide(options) {
+
+             focusToTimeMs -= startTimeOfDayMs;
+
+-            const pct = (focusToTimeMs / msPerDay) * 100;
++            const pct = (focusToTimeMs / dayDurationMs) * 100;
+
+             let programCell = autoFocusParent.querySelector('.programCell');
+
+@@ -836,21 +863,21 @@ function Guide(options) {
+         }
+
+         start = new Date(Math.max(today, start));
++        if (archiveStart) {
++            start = new Date(archiveStart);
++            start.setHours(0, 0, 0, 0);
++        }
+
+         let dateTabsHtml = '';
+         let tabIndex = 0;
+
+         // TODO: Use date-fns
+-        const date = new Date();
+-
+-        if (currentDate) {
+-            date.setTime(currentDate.getTime());
+-        }
++        const date = currentDate && currentDate >= start && currentDate <= end ?
++            new Date(currentDate) :
++            new Date(today);
++        date.setHours(archiveStart ? 0 : nowHours, 0, 0, 0);
+
+-        date.setHours(nowHours, 0, 0, 0);
+-
+-        let startTimeOfDayMs = (start.getHours() * 60 * 60 * 1000);
+-        startTimeOfDayMs += start.getMinutes() * 60 * 1000;
++        const startTimeOfDayMs = date.getHours() * 60 * 60 * 1000;
+
+         while (start <= end) {
+             const isActive = date.getDate() === start.getDate() && date.getMonth() === start.getMonth() && date.getFullYear() === start.getFullYear();
+@@ -874,17 +901,41 @@ function Guide(options) {
+             scrollToTimeMs += 30 * 60 * 1000;
+         }
+
+-        const focusToTimeMs = ((newDateHours * 60) + minutes) * 60 * 1000;
++        let focusToTimeMs = ((newDateHours * 60) + minutes) * 60 * 1000;
++        if (archiveStart) {
++            scrollToTimeMs = getArchiveScrollTime(date, newDate);
++            focusToTimeMs = date.toDateString() === today.toDateString() ? newDate - date : scrollToTimeMs;
++        }
+         changeDate(page, date, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs, layoutManager.tv);
+     }
+
++    function getArchiveScrollTime(date, now) {
++        let target = date;
++        if (date.toDateString() === now.toDateString()) {
++            target = now;
++        } else if (date.toDateString() === archiveStart.toDateString()) {
++            target = archiveStart;
++        }
++
++        return Math.floor((target - date) / cellDurationMs) * cellDurationMs;
++    }
++
+     function reloadPage(page) {
++        const currentRequest = ++requestId;
+         showLoading();
+
+         const apiClient = ServerConnections.getApiClient(options.serverId);
+
+-        apiClient.getLiveTvGuideInfo().then(function (guideInfo) {
+-            setDateRange(page, guideInfo);
++        Promise.all([apiClient.getLiveTvGuideInfo(), getCatchupWindow(apiClient)]).then(function ([guideInfo, start]) {
++            if (currentRequest === requestId) {
++                archiveStart = start;
++                setDateRange(page, guideInfo);
++            }
++        }).catch(error => {
++            if (currentRequest === requestId) {
++                hideLoading();
++                console.error('[guide] Could not load the guide range', error);
++            }
+         });
+     }
+
+@@ -1133,7 +1184,55 @@ function Guide(options) {
+         passive: true
+     });
+
+-    programGrid.addEventListener('click', onProgramGridClick);
++    function openArchive(item) {
++        if (archiveDialogOpen) {
++            return;
++        }
++
++        archiveDialogOpen = true;
++        import('./catchupPlayer').then(({ default: showCatchupPlayer }) => {
++            const archive = item.CatchupProgram;
++            const nativeProgramId = item.Id === archive.Id ? null : item.Id;
++            return showCatchupPlayer(ServerConnections.getApiClient(options.serverId), archive, nativeProgramId);
++        }).catch(error => {
++            console.error('[guide] Could not open the archive player', error);
++        }).finally(() => {
++            archiveDialogOpen = false;
++        });
++    }
++
++    function onProgramCommand(e) {
++        const cell = dom.parentWithClass(e.target, 'programCell');
++        const item = cell && items[cell.dataset.id];
++        if (!item?.CatchupProgram) {
++            return;
++        }
++
++        const command = e.detail.command;
++        const play = command === 'play' || command === 'resume' || command === 'playpause';
++        const archiveOnly = item.Id === item.CatchupProgram.Id;
++        if (play || (archiveOnly && ['record', 'menu', 'info'].includes(command))) {
++            e.preventDefault();
++            e.stopPropagation();
++            if (play) {
++                openArchive(item);
++            }
++        }
++    }
++
++    programGrid.addEventListener('click', e => {
++        const programCell = dom.parentWithClass(e.target, 'programCell');
++        const item = programCell?.hasAttribute('data-catchup') && items[programCell.dataset.id];
++        if (item?.CatchupProgram) {
++            e.preventDefault();
++            e.stopPropagation();
++            openArchive(item);
++            return;
++        }
++
++        onProgramGridClick(e);
++    });
++    inputManager.on(programGrid, onProgramCommand);
+
+     guideContext.querySelector('.btnNextPage').addEventListener('click', function () {
+         currentStartIndex += currentChannelLimit;
+@@ -1162,6 +1261,12 @@ function Guide(options) {
+             const date = new Date();
+             date.setTime(parseInt(tabButton.getAttribute('data-date'), 10));
+
++            if (archiveStart) {
++                const time = getArchiveScrollTime(date, new Date());
++                changeDate(guideContext, date, time, time, 0, false);
++                return;
++            }
++
+             const scrollWidth = programGrid.scrollWidth;
+             let scrollToTimeMs;
+             if (scrollWidth) {
+diff --git a/src/strings/en-us.json b/src/strings/en-us.json
+index 596b96f..0e72890 100755
+--- a/src/strings/en-us.json
++++ b/src/strings/en-us.json
+@@ -1433,6 +1433,7 @@
+     "PlaybackRate": "Playback Speed",
+     "PlayCount": "Play count",
+     "Played": "Played",
++    "PlayFromArchive": "Play from archive",
+     "PlayFromBeginning": "Play from beginning",
+     "PlaylistError.AddFailed": "Error adding to playlist",
+     "PlaylistError.CreateFailed": "Error creating playlist",
