@@ -1,0 +1,613 @@
+diff --git a/Jellyfin.Server/Program.cs b/Jellyfin.Server/Program.cs
+index 29c7d51..145c52b 100644
+--- a/Jellyfin.Server/Program.cs
++++ b/Jellyfin.Server/Program.cs
+@@ -12,6 +12,7 @@ using Emby.Server.Implementations;
+ using Emby.Server.Implementations.Configuration;
+ using Emby.Server.Implementations.Serialization;
+ using Jellyfin.Database.Implementations;
++using Jellyfin.LiveTv.Timers;
+ using Jellyfin.Server.Extensions;
+ using Jellyfin.Server.Helpers;
+ using Jellyfin.Server.Implementations.DatabaseConfiguration;
+@@ -251,6 +252,7 @@ namespace Jellyfin.Server
+                 if (options.StartupMode is null or Configuration.StartupMode.MediaServer)
+                 {
+                     await appHost.RunStartupTasksAsync().ConfigureAwait(false);
++                    appHost.ServiceProvider.GetRequiredService<TimerManager>().ResumeArchiveTimers();
+                     _logger.LogInformation("Startup complete {Time:g}", Stopwatch.GetElapsedTime(_startTimestamp));
+
+                     try
+diff --git a/MediaBrowser.Controller/LiveTv/ActiveRecordingInfo.cs b/MediaBrowser.Controller/LiveTv/ActiveRecordingInfo.cs
+index 0e0f962..5b45ac0 100644
+--- a/MediaBrowser.Controller/LiveTv/ActiveRecordingInfo.cs
++++ b/MediaBrowser.Controller/LiveTv/ActiveRecordingInfo.cs
+@@ -12,6 +12,8 @@ namespace MediaBrowser.Controller.LiveTv
+
+         public string Path { get; set; }
+
++        public volatile int ArchiveProgress;
++
+         public TimerInfo Timer { get; set; }
+
+         public CancellationTokenSource CancellationTokenSource { get; set; }
+diff --git a/MediaBrowser.Controller/LiveTv/ArchiveRecording.cs b/MediaBrowser.Controller/LiveTv/ArchiveRecording.cs
+new file mode 100644
+index 0000000..4c5578d
+--- /dev/null
++++ b/MediaBrowser.Controller/LiveTv/ArchiveRecording.cs
+@@ -0,0 +1,46 @@
++using System;
++using System.Net.Http;
++using System.Threading;
++using System.Threading.Tasks;
++using MediaBrowser.Model.LiveTv;
++
++namespace MediaBrowser.Controller.LiveTv;
++
++/// <summary>Identifies an archive input without storing a provider URL.</summary>
++/// <param name="Provider">The archive provider key.</param>
++/// <param name="ProgrammeId">The stable programme identifier.</param>
++public sealed record ArchiveRecording(string Provider, Guid ProgrammeId);
++
++/// <summary>Opens a finite MPEG-TS stream for a DVR timer.</summary>
++public interface IArchiveRecordingProvider
++{
++    /// <summary>Gets the key used to find this provider when a timer fires.</summary>
++    string Key { get; }
++
++    /// <summary>Opens the stream at the original programme start. The caller disposes the stream.</summary>
++    /// <param name="timer">The persisted recording timer.</param>
++    /// <param name="cancellationToken">The cancellation token for the recording.</param>
++    /// <returns>The archive response, or null when it is no longer available.</returns>
++    Task<HttpResponseMessage?> OpenAsync(TimerInfo timer, CancellationToken cancellationToken);
++}
++
++/// <summary>Starts a one-time archive recording through the native DVR timer service.</summary>
++public interface IArchiveDvr
++{
++    /// <summary>Creates or returns the timer for this archive programme.</summary>
++    /// <param name="timer">The original programme and its source reference.</param>
++    /// <returns>The state of the native timer.</returns>
++    ArchiveTimerState CreateArchiveTimer(TimerInfo timer);
++
++    /// <summary>Gets status even after the programme leaves the provider archive.</summary>
++    /// <param name="archive">The archive reference.</param>
++    /// <returns>The status or null if the timer does not exist.</returns>
++    ArchiveTimerState? GetArchiveTimer(ArchiveRecording archive);
++}
++
++/// <summary>Reports the status of a native archive timer.</summary>
++/// <param name="TimerId">The identifier used by the public DVR API.</param>
++/// <param name="ChannelId">The Jellyfin channel identifier.</param>
++/// <param name="Status">The native DVR status.</param>
++/// <param name="Progress">The percentage of the programme recorded.</param>
++public sealed record ArchiveTimerState(string TimerId, Guid ChannelId, RecordingStatus Status, int Progress);
+diff --git a/MediaBrowser.Controller/LiveTv/IRecordingsManager.cs b/MediaBrowser.Controller/LiveTv/IRecordingsManager.cs
+index b918e29..9f39947 100644
+--- a/MediaBrowser.Controller/LiveTv/IRecordingsManager.cs
++++ b/MediaBrowser.Controller/LiveTv/IRecordingsManager.cs
+@@ -52,4 +52,13 @@ public interface IRecordingsManager
+     /// <param name="recordingEndDate">The time to stop recording.</param>
+     /// <returns>Task representing the recording process.</returns>
+     Task RecordStream(ActiveRecordingInfo recordingInfo, BaseItem channel, DateTime recordingEndDate);
++    /// <summary>Records a finite provider archive using the native DVR destination and metadata.</summary>
++    /// <param name="recordingInfo">The recording information and cancellation token.</param>
++    /// <returns>The recording task.</returns>
++    Task RecordArchiveAsync(ActiveRecordingInfo recordingInfo);
++
++    /// <summary>Gets the progress of an active archive recording.</summary>
++    /// <param name="timerId">The recording timer identifier.</param>
++    /// <returns>The percentage recorded.</returns>
++    int GetArchiveProgress(string timerId);
+ }
+diff --git a/MediaBrowser.Controller/LiveTv/TimerInfo.cs b/MediaBrowser.Controller/LiveTv/TimerInfo.cs
+index 62541ea..72a7bd8 100644
+--- a/MediaBrowser.Controller/LiveTv/TimerInfo.cs
++++ b/MediaBrowser.Controller/LiveTv/TimerInfo.cs
+@@ -48,6 +48,17 @@ namespace MediaBrowser.Controller.LiveTv
+         /// <value>The program identifier.</value>
+         public string ProgramId { get; set; }
+
++        /// <summary>
++        /// Gets or sets the input for an archive recording.
++        /// </summary>
++        public ArchiveRecording Archive { get; set; }
++
++        /// <summary>Gets or sets the reserved local destination of an archive recording.</summary>
++        public string ArchiveDestination { get; set; }
++
++        /// <summary>Gets or sets the channel name saved with the archive recording.</summary>
++        public string ArchiveChannelName { get; set; }
++
+         public string ShowId { get; set; }
+
+         /// <summary>
+diff --git a/src/Jellyfin.LiveTv/DefaultLiveTvService.cs b/src/Jellyfin.LiveTv/DefaultLiveTvService.cs
+index d477bc3..1c85b1b 100644
+--- a/src/Jellyfin.LiveTv/DefaultLiveTvService.cs
++++ b/src/Jellyfin.LiveTv/DefaultLiveTvService.cs
+@@ -27,7 +27,7 @@ using Microsoft.Extensions.Logging;
+
+ namespace Jellyfin.LiveTv
+ {
+-    public sealed class DefaultLiveTvService : ILiveTvService, ISupportsDirectStreamProvider, ISupportsNewTimerIds
++    public sealed class DefaultLiveTvService : ILiveTvService, ISupportsDirectStreamProvider, ISupportsNewTimerIds, IArchiveDvr
+     {
+         public const string ServiceName = "Emby";
+
+@@ -93,6 +93,11 @@ namespace Jellyfin.LiveTv
+
+             foreach (var timer in timers)
+             {
++                if (timer.Archive is not null)
++                {
++                    continue;
++                }
++
+                 if (DateTime.UtcNow > timer.EndDate && _recordingsManager.GetActiveRecordingPath(timer.Id) is null)
+                 {
+                     _timerManager.Delete(timer);
+@@ -167,33 +172,42 @@ namespace Jellyfin.LiveTv
+
+         private void CancelTimerInternal(string timerId, bool isSeriesCancelled, bool isManualCancellation)
+         {
+-            var timer = _timerManager.GetTimer(timerId);
+-            if (timer is not null)
++            lock (_timerManager.ArchiveLock)
+             {
+-                var statusChanging = timer.Status != RecordingStatus.Cancelled;
+-                timer.Status = RecordingStatus.Cancelled;
+-
+-                if (isManualCancellation)
++                var timer = _timerManager.GetTimer(timerId);
++                if (timer?.Archive is not null && File.Exists(timer.ArchiveDestination))
+                 {
+-                    timer.IsManual = true;
++                    // Publication has already won the race with cancellation.
++                    return;
+                 }
+
+-                if (string.IsNullOrWhiteSpace(timer.SeriesTimerId) || isSeriesCancelled)
++                if (timer is not null)
+                 {
+-                    _timerManager.Delete(timer);
+-                }
+-                else
+-                {
+-                    _timerManager.AddOrUpdate(timer, false);
+-                }
++                    var statusChanging = timer.Status != RecordingStatus.Cancelled;
++                    timer.Status = RecordingStatus.Cancelled;
+
+-                if (statusChanging && TimerCancelled is not null)
+-                {
+-                    TimerCancelled(this, new GenericEventArgs<string>(timerId));
++                    if (isManualCancellation)
++                    {
++                        timer.IsManual = true;
++                    }
++
++                    if (string.IsNullOrWhiteSpace(timer.SeriesTimerId) || isSeriesCancelled)
++                    {
++                        _timerManager.Delete(timer);
++                    }
++                    else
++                    {
++                        _timerManager.AddOrUpdate(timer, false);
++                    }
++
++                    if (statusChanging && TimerCancelled is not null)
++                    {
++                        TimerCancelled(this, new GenericEventArgs<string>(timerId));
++                    }
+                 }
+-            }
+
+-            _recordingsManager.CancelRecording(timerId, timer);
++                _recordingsManager.CancelRecording(timerId, timer);
++            }
+         }
+
+         public Task CancelTimerAsync(string timerId, CancellationToken cancellationToken)
+@@ -260,6 +274,37 @@ namespace Jellyfin.LiveTv
+             return Task.FromResult(info.Id);
+         }
+
++        public ArchiveTimerState CreateArchiveTimer(TimerInfo timer)
++        {
++            ArgumentNullException.ThrowIfNull(timer);
++            ArgumentNullException.ThrowIfNull(timer.Archive);
++            lock (_timerManager.ArchiveLock)
++            {
++                var existing = _timerManager.GetAll().FirstOrDefault(item => item.Archive == timer.Archive);
++                if (existing is not null)
++                {
++                    return GetArchiveTimerState(existing);
++                }
++
++                timer.Id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
++                timer.IsManual = true;
++                timer.Status = RecordingStatus.New;
++                _timerManager.Add(timer);
++                TimerCreated?.Invoke(this, new GenericEventArgs<TimerInfo>(timer));
++                return GetArchiveTimerState(timer);
++            }
++        }
++
++        public ArchiveTimerState GetArchiveTimer(ArchiveRecording archive)
++        {
++            var timer = _timerManager.GetAll().FirstOrDefault(item => item.Archive == archive);
++            return timer is null ? null : GetArchiveTimerState(timer);
++        }
++
++        private ArchiveTimerState GetArchiveTimerState(TimerInfo timer) =>
++            new(_tvDtoService.GetInternalTimerId(timer.Id), _tvDtoService.GetInternalChannelId(Name, timer.ChannelId),
++                timer.Status, timer.Status == RecordingStatus.Completed ? 100 : _recordingsManager.GetArchiveProgress(timer.Id));
++
+         public async Task<string> CreateSeriesTimer(SeriesTimerInfo info, CancellationToken cancellationToken)
+         {
+             info.Id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
+@@ -349,7 +394,7 @@ namespace Jellyfin.LiveTv
+             }
+
+             // Only update if not currently active
+-            if (_recordingsManager.GetActiveRecordingPath(updatedTimer.Id) is null)
++            if (existingTimer.Archive is null && _recordingsManager.GetActiveRecordingPath(updatedTimer.Id) is null)
+             {
+                 existingTimer.PrePaddingSeconds = updatedTimer.PrePaddingSeconds;
+                 existingTimer.PostPaddingSeconds = updatedTimer.PostPaddingSeconds;
+@@ -545,6 +590,18 @@ namespace Jellyfin.LiveTv
+
+             try
+             {
++                if (timer.Archive is not null)
++                {
++                    using var cancellation = new CancellationTokenSource();
++                    await _recordingsManager.RecordArchiveAsync(new ActiveRecordingInfo
++                    {
++                        Id = timer.Id,
++                        Timer = timer,
++                        CancellationTokenSource = cancellation
++                    }).ConfigureAwait(false);
++                    return;
++                }
++
+                 var recordingEndDate = timer.EndDate.AddSeconds(timer.PostPaddingSeconds);
+                 if (recordingEndDate <= DateTime.UtcNow)
+                 {
+diff --git a/src/Jellyfin.LiveTv/Recordings/RecordingsManager.cs b/src/Jellyfin.LiveTv/Recordings/RecordingsManager.cs
+index 8a5aecc..2fb199e 100644
+--- a/src/Jellyfin.LiveTv/Recordings/RecordingsManager.cs
++++ b/src/Jellyfin.LiveTv/Recordings/RecordingsManager.cs
+@@ -24,6 +24,7 @@ using MediaBrowser.Controller.LiveTv;
+ using MediaBrowser.Controller.MediaEncoding;
+ using MediaBrowser.Controller.Providers;
+ using MediaBrowser.Model.Configuration;
++using MediaBrowser.Model.Dlna;
+ using MediaBrowser.Model.Dto;
+ using MediaBrowser.Model.Entities;
+ using MediaBrowser.Model.IO;
+@@ -50,6 +51,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
+     private readonly TimerManager _timerManager;
+     private readonly SeriesTimerManager _seriesTimerManager;
+     private readonly RecordingsMetadataManager _recordingsMetadataManager;
++    private readonly IEnumerable<IArchiveRecordingProvider> _archiveProviders;
+
+     private readonly ConcurrentDictionary<string, ActiveRecordingInfo> _activeRecordings = new(StringComparer.OrdinalIgnoreCase);
+     private readonly AsyncNonKeyedLocker _recordingDeleteSemaphore = new();
+@@ -71,6 +73,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
+     /// <param name="timerManager">The <see cref="TimerManager"/>.</param>
+     /// <param name="seriesTimerManager">The <see cref="SeriesTimerManager"/>.</param>
+     /// <param name="recordingsMetadataManager">The <see cref="RecordingsMetadataManager"/>.</param>
++    /// <param name="archiveProviders">Providers for finite archive recordings.</param>
+     public RecordingsManager(
+         ILogger<RecordingsManager> logger,
+         IServerConfigurationManager config,
+@@ -84,7 +87,8 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
+         IStreamHelper streamHelper,
+         TimerManager timerManager,
+         SeriesTimerManager seriesTimerManager,
+-        RecordingsMetadataManager recordingsMetadataManager)
++        RecordingsMetadataManager recordingsMetadataManager,
++        IEnumerable<IArchiveRecordingProvider> archiveProviders)
+     {
+         _logger = logger;
+         _config = config;
+@@ -99,6 +103,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
+         _timerManager = timerManager;
+         _seriesTimerManager = seriesTimerManager;
+         _recordingsMetadataManager = recordingsMetadataManager;
++        _archiveProviders = archiveProviders;
+
+         _config.NamedConfigurationUpdated += OnNamedConfigurationUpdated;
+     }
+@@ -300,6 +305,222 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
+         }
+     }
+
++    /// <inheritdoc />
++    public int GetArchiveProgress(string timerId) =>
++        _activeRecordings.TryGetValue(timerId, out var recording) ? recording.ArchiveProgress : 0;
++
++    /// <inheritdoc />
++    public async Task RecordArchiveAsync(ActiveRecordingInfo recordingInfo)
++    {
++        var timer = recordingInfo.Timer;
++        lock (_timerManager.ArchiveLock)
++        {
++            if (_timerManager.GetTimer(timer.Id) is null || !_activeRecordings.TryAdd(timer.Id, recordingInfo))
++            {
++                return;
++            }
++        }
++
++        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(recordingInfo.CancellationTokenSource.Token);
++        var duration = timer.EndDate - timer.StartDate;
++        var token = deadline.Token;
++        var temporary = timer.ArchiveDestination is { } reserved
++            ? reserved + "." + timer.Id + ".part"
++            : null;
++        try
++        {
++            if (duration <= TimeSpan.Zero || duration > TimeSpan.FromHours(6))
++            {
++                throw new InvalidDataException("Invalid archive programme duration.");
++            }
++
++            deadline.CancelAfter(duration * 2 + TimeSpan.FromMinutes(1));
++            var metadata = await FetchInternetMetadata(timer, token).ConfigureAwait(false);
++            var nativePath = GetRecordingPath(timer, metadata, out var seriesPath);
++            string destination;
++            lock (_timerManager.ArchiveLock)
++            {
++                token.ThrowIfCancellationRequested();
++                destination = timer.ArchiveDestination ?? EnsureFileUnique(nativePath, timer.Id);
++                timer.ArchiveDestination = destination;
++                timer.Status = RecordingStatus.InProgress;
++                _timerManager.AddOrUpdate(timer, false);
++            }
++
++            if (!File.Exists(destination))
++            {
++                temporary = destination + "." + timer.Id + ".part";
++                if (File.Exists(temporary))
++                {
++                    File.Delete(temporary);
++                }
++
++                var provider = _archiveProviders.SingleOrDefault(item =>
++                    string.Equals(item.Key, timer.Archive.Provider, StringComparison.Ordinal));
++                if (provider is null)
++                {
++                    throw new IOException("The archive recording provider is unavailable.");
++                }
++
++                using var response = await provider.OpenAsync(timer, token).ConfigureAwait(false)
++                    ?? throw new IOException("The archive programme is unavailable.");
++                response.EnsureSuccessStatusCode();
++                await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
++                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
++                await CopyArchiveAsync(input, temporary, duration, recordingInfo, token).ConfigureAwait(false);
++                var media = await _mediaEncoder.GetMediaInfo(new MediaInfoRequest
++                {
++                    MediaType = DlnaProfileType.Video,
++                    MediaSource = new MediaSourceInfo { Path = temporary, Protocol = MediaProtocol.File, Container = "ts" }
++                }, token).ConfigureAwait(false);
++                var actual = TimeSpan.FromTicks(media.RunTimeTicks ?? 0);
++                var tolerance = TimeSpan.FromSeconds(Math.Min(2, duration.TotalSeconds * 0.05));
++                if (actual < duration - tolerance || actual > duration + tolerance || !media.MediaStreams.Any(stream => stream.Type == MediaStreamType.Video))
++                {
++                    throw new InvalidDataException("The file does not contain the requested programme duration.");
++                }
++
++                lock (_timerManager.ArchiveLock)
++                {
++                    token.ThrowIfCancellationRequested();
++                    File.Move(temporary, destination);
++                }
++            }
++
++            await _recordingsMetadataManager.SaveRecordingMetadata(timer, destination, seriesPath).ConfigureAwait(false);
++            await CreateRecordingFolders().ConfigureAwait(false);
++            TriggerRefresh(destination);
++            timer.RecordingPath = destination;
++            timer.Status = RecordingStatus.Completed;
++            _timerManager.AddOrUpdate(timer, false);
++            await PostProcessRecording(destination).ConfigureAwait(false);
++        }
++        catch (Exception ex)
++        {
++            lock (_timerManager.ArchiveLock)
++            {
++                if (!recordingInfo.CancellationTokenSource.IsCancellationRequested)
++                {
++                    _logger.LogWarning("Archive recording {TimerId} failed ({FailureType})", timer.Id, ex.GetType().Name);
++                    timer.Status = RecordingStatus.Error;
++                    _timerManager.AddOrUpdate(timer, false);
++                }
++            }
++        }
++        finally
++        {
++            lock (_timerManager.ArchiveLock)
++            {
++                _activeRecordings.TryRemove(timer.Id, out _);
++            }
++
++            if (temporary is not null && File.Exists(temporary))
++            {
++                try
++                {
++                    File.Delete(temporary);
++                }
++                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
++                {
++                    _logger.LogWarning("Cannot remove partial archive recording {TimerId}", timer.Id);
++                }
++            }
++        }
++    }
++
++    private async Task CopyArchiveAsync(Stream input, string output, TimeSpan duration, ActiveRecordingInfo recording, CancellationToken token)
++    {
++        var start = new ProcessStartInfo(_mediaEncoder.EncoderPath)
++        {
++            UseShellExecute = false,
++            RedirectStandardInput = true,
++            RedirectStandardOutput = true,
++            RedirectStandardError = true
++        };
++        string[] arguments =
++        [
++            "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-protocol_whitelist", "pipe",
++            "-f", "mpegts", "-i", "pipe:0", "-t", duration.TotalSeconds.ToString(CultureInfo.InvariantCulture),
++            "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "mpegts", output
++        ];
++        foreach (var argument in arguments)
++        {
++            start.ArgumentList.Add(argument);
++        }
++
++        using var process = Process.Start(start) ?? throw new IOException("Cannot start the recording encoder.");
++        var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
++        using var pipe = CancellationTokenSource.CreateLinkedTokenSource(token);
++        var pump = PumpArchiveAsync(input, process.StandardInput.BaseStream, pipe.Token);
++        var exit = process.WaitForExitAsync(token);
++        var progress = ReadArchiveProgressAsync(process.StandardOutput, recording, duration);
++        try
++        {
++            if (await Task.WhenAny(exit, pump).ConfigureAwait(false) == exit)
++            {
++                await pipe.CancelAsync().ConfigureAwait(false);
++            }
++
++            await pump.ConfigureAwait(false);
++            await exit.ConfigureAwait(false);
++            if (process.ExitCode != 0)
++            {
++                throw new IOException("The recording encoder failed.");
++            }
++        }
++        finally
++        {
++            await pipe.CancelAsync().ConfigureAwait(false);
++            if (!process.HasExited)
++            {
++                process.Kill(entireProcessTree: true);
++                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
++            }
++
++            await drain.ConfigureAwait(false);
++            await progress.ConfigureAwait(false);
++        }
++    }
++
++    private static async Task ReadArchiveProgressAsync(StreamReader output, ActiveRecordingInfo recording, TimeSpan duration)
++    {
++        while (await output.ReadLineAsync().ConfigureAwait(false) is { } line)
++        {
++            const string Key = "out_time_us=";
++            if (line.StartsWith(Key, StringComparison.Ordinal)
++                && long.TryParse(line.AsSpan(Key.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out var microseconds))
++            {
++                var percent = (int)Math.Clamp(microseconds / (duration.TotalMicroseconds / 100), 0, 99);
++                recording.ArchiveProgress = Math.Max(recording.ArchiveProgress, percent);
++            }
++        }
++    }
++
++    private static async Task PumpArchiveAsync(Stream input, Stream output, CancellationToken token)
++    {
++        await using var destination = output.ConfigureAwait(false);
++        var buffer = new byte[64 * 1024];
++        try
++        {
++            int count;
++            while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
++            {
++                try
++                {
++                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
++                }
++                catch (IOException)
++                {
++                    // FFmpeg closes its input when the requested duration is reached.
++                    return;
++                }
++            }
++        }
++        catch (OperationCanceledException) when (token.IsCancellationRequested)
++        {
++        }
++    }
++
+     /// <inheritdoc />
+     public async Task RecordStream(ActiveRecordingInfo recordingInfo, BaseItem channel, DateTime recordingEndDate)
+     {
+@@ -776,8 +997,8 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
+
+         var index = 1;
+         while (File.Exists(path) || _activeRecordings.Any(i
+-                   => string.Equals(i.Value.Path, path, StringComparison.OrdinalIgnoreCase)
+-                      && !string.Equals(i.Value.Timer.Id, timerId, StringComparison.OrdinalIgnoreCase)))
++                   => string.Equals(i.Value.Path ?? i.Value.Timer?.ArchiveDestination, path, StringComparison.OrdinalIgnoreCase)
++                      && !string.Equals(i.Value.Timer?.Id, timerId, StringComparison.OrdinalIgnoreCase)))
+         {
+             name += " - " + index.ToString(CultureInfo.InvariantCulture);
+
+diff --git a/src/Jellyfin.LiveTv/Recordings/RecordingsMetadataManager.cs b/src/Jellyfin.LiveTv/Recordings/RecordingsMetadataManager.cs
+index e0e5a00..40f70bd 100644
+--- a/src/Jellyfin.LiveTv/Recordings/RecordingsMetadataManager.cs
++++ b/src/Jellyfin.LiveTv/Recordings/RecordingsMetadataManager.cs
+@@ -393,7 +393,10 @@ public class RecordingsMetadataManager
+                     await writer.WriteElementStringAsync(null, "tagline", null, item.Tagline).ConfigureAwait(false);
+                 }
+
+-                foreach (var studio in item.Studios)
++                var studios = string.IsNullOrWhiteSpace(timer.ArchiveChannelName)
++                    ? item.Studios
++                    : item.Studios.Append(timer.ArchiveChannelName).Distinct(StringComparer.OrdinalIgnoreCase);
++                foreach (var studio in studios)
+                 {
+                     await writer.WriteElementStringAsync(null, "studio", null, studio).ConfigureAwait(false);
+                 }
+diff --git a/src/Jellyfin.LiveTv/Timers/TimerManager.cs b/src/Jellyfin.LiveTv/Timers/TimerManager.cs
+index 1cf3351..8c2953e 100644
+--- a/src/Jellyfin.LiveTv/Timers/TimerManager.cs
++++ b/src/Jellyfin.LiveTv/Timers/TimerManager.cs
+@@ -27,13 +27,23 @@ namespace Jellyfin.LiveTv.Timers
+         {
+         }
+
++        internal Lock ArchiveLock { get; } = new();
++
+         public event EventHandler<GenericEventArgs<TimerInfo>>? TimerFired;
+
+         public void RestartTimers()
+         {
+             StopTimers();
+
+-            foreach (var item in GetAll())
++            foreach (var item in GetAll().Where(timer => timer.Archive is null))
++            {
++                AddOrUpdateSystemTimer(item);
++            }
++        }
++
++        public void ResumeArchiveTimers()
++        {
++            foreach (var item in GetAll().Where(timer => timer.Archive is not null))
+             {
+                 AddOrUpdateSystemTimer(item);
+             }
+@@ -90,7 +100,8 @@ namespace Jellyfin.LiveTv.Timers
+         {
+             StopTimer(item);
+
+-            if (item.Status is RecordingStatus.Completed or RecordingStatus.Cancelled)
++            if (item.Status is RecordingStatus.Completed or RecordingStatus.Cancelled
++                || (item.Archive is not null && item.Status == RecordingStatus.Error))
+             {
+                 return;
+             }
