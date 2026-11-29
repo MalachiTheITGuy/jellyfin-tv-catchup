@@ -49,6 +49,41 @@ public sealed class ArchivePlaybackTests
         }
     }
 
+    [Fact]
+    public async Task PlaybackGrantExpiresAtTheArchiveLimit()
+    {
+        var directory = Directory.CreateTempSubdirectory("catchup-playback-tests-");
+        var clock = new TestClock(new DateTimeOffset(2026, 11, 29, 14, 0, 0, TimeSpan.Zero));
+        using var playback = new ArchivePlayback(new CatchupHistoryTests.TestPaths(directory.FullName),
+            null!, new TestClients(), clock, NullLogger<ArchivePlayback>.Instance);
+        await playback.StartAsync(CancellationToken.None);
+
+        try
+        {
+            var start = clock.GetUtcNow().AddDays(-1).AddSeconds(10);
+            var programme = new CatchupProgramme(Guid.NewGuid(), Guid.NewGuid(), "Programme",
+                null, start, start.AddMinutes(1), "unused", 1);
+            var token = Assert.IsType<string>(playback.Start(Guid.NewGuid(), programme,
+                new Uri("http://provider.example/archive"), 60));
+            clock.Advance(TimeSpan.FromSeconds(9));
+            Assert.NotNull(playback.Find(token));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Null(playback.Find(token));
+        }
+        finally
+        {
+            await playback.StopAsync(CancellationToken.None);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class TestClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public void Advance(TimeSpan elapsed) => now += elapsed;
+    }
+
     private sealed class TestClients : IHttpClientFactory
     {
         private readonly TaskCompletionSource _failures = new(TaskCreationOptions.RunContinuationsAsynchronously);
