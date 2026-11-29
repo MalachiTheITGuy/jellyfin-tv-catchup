@@ -9,18 +9,18 @@
 </head>
 <body>
     <main>
-        <h1>TV Archive</h1>
+        <h1 data-label="title">TV Archive</h1>
         <p id="status" role="status"></p>
         <form id="login">
-            <label>Jellyfin username <input name="username" autocomplete="username" required></label>
-            <label>Password <input name="password" type="password" autocomplete="current-password"></label>
-            <button type="submit">Sign in</button>
+            <label><span data-label="username">Jellyfin username</span> <input name="username" autocomplete="username" required></label>
+            <label><span data-label="password">Password</span> <input name="password" type="password" autocomplete="current-password"></label>
+            <button type="submit" data-label="signIn">Sign in</button>
         </form>
         <section id="guide" hidden>
             <header>
-                <label>Channel <select id="channel"></select></label>
-                <label>Date <input id="date" type="date"></label>
-                <button type="button" id="logout">Sign out</button>
+                <label><span data-label="channel">Channel</span> <select id="channel"></select></label>
+                <label><span data-label="date">Date</span> <input id="date" type="date"></label>
+                <button type="button" id="logout" data-label="signOut">Sign out</button>
             </header>
             <ul id="programmes"></ul>
         </section>

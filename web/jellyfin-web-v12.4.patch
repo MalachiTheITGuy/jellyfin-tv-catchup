@@ -915,3 +915,21 @@ index 596b96f..1ce7ec1 100755
      "PlayFromBeginning": "Play from beginning",
      "PlaylistError.AddFailed": "Error adding to playlist",
      "PlaylistError.CreateFailed": "Error creating playlist",
+diff --git a/src/strings/pl.json b/src/strings/pl.json
+--- a/src/strings/pl.json
++++ b/src/strings/pl.json
+@@ -819,6 +819,14 @@
+     "Play": "Odtwarzaj",
+     "PlayAllFromHere": "Odtwarzaj wszystko z tej lokalizacji",
+     "PlayCount": "Liczba odtworzeń",
++    "RecordFromArchive": "Nagraj z archiwum",
++    "ArchiveRecordingQueued": "Nagranie w kolejce",
++    "ArchiveRecordingInProgress": "Nagrywanie z archiwum",
++    "ArchiveRecordingCompleted": "Zapisano w nagraniach",
++    "ArchiveRecordingFailed": "Nie udało się nagrać audycji z archiwum",
++    "ArchiveRecordingCancelled": "Nagranie anulowane",
++    "ArchiveRecordingStatusUnavailable": "Stan nagrania jest niedostępny",
++    "PlayFromArchive": "Odtwórz z archiwum",
+     "PlayFromBeginning": "Odtwarzaj od początku",
+     "PlayNext": "Odtwarzaj następne",
+     "PlayNextEpisodeAutomatically": "Odtwarzaj następny odcinek automatycznie",

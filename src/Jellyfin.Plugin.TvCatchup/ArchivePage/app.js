@@ -1,3 +1,32 @@
+const polish = navigator.language.toLowerCase().startsWith('pl');
+const labels = polish ? {
+    title: 'Archiwum TV', username: 'Nazwa użytkownika Jellyfin', password: 'Hasło',
+    signIn: 'Zaloguj się', signOut: 'Wyloguj się', channel: 'Kanał', date: 'Data',
+    record: 'Nagraj z archiwum', cancel: 'Anuluj nagranie', queued: 'Nagranie w kolejce',
+    progress: value => `Nagrywanie: ${value}%`, saved: 'Zapisano w nagraniach',
+    cancelled: 'Nagranie anulowane', failed: 'Nagrywanie nie powiodło się',
+    loading: 'Wczytywanie audycji…', empty: 'Brak audycji dla tego kanału i tej daty.',
+    expired: 'Zaloguj się na swoje konto Jellyfin.', denied: 'To konto nie ma dostępu do telewizji na żywo.',
+    unavailable: 'Archiwum TV jest niedostępne dla tego konta.',
+    requestFailed: code => code ? `Błąd połączenia z Jellyfin (HTTP ${code}).` : 'Nie udało się połączyć z Jellyfin.'
+} : {
+    record: 'Record', cancel: 'Cancel recording', queued: 'Recording queued',
+    progress: value => `Recording ${value}%`, saved: 'Saved to Recordings',
+    cancelled: 'Recording cancelled', failed: 'Recording failed',
+    loading: 'Loading programmes…', empty: 'No archived programmes for this channel and date.',
+    expired: 'Sign in with your Jellyfin account.', denied: 'This account does not have access to Live TV.',
+    unavailable: 'No TV archive is available for this account.',
+    requestFailed: code => code ? `Jellyfin request failed (HTTP ${code}).` : 'Could not connect to Jellyfin.'
+};
+
+if (polish) {
+    document.documentElement.lang = 'pl';
+    document.title = labels.title;
+    for (const element of document.querySelectorAll('[data-label]')) {
+        element.textContent = labels[element.dataset.label];
+    }
+}
+
 const login = document.querySelector('#login');
 const guide = document.querySelector('#guide');
 const date = document.querySelector('#date');
@@ -59,8 +88,8 @@ function recordingControls(programme) {
     const cancel = document.createElement('button');
     const state = document.createElement('span');
     const route = `Catchup/Recordings/${encodeURIComponent(programme.Id)}`;
-    start.textContent = 'Record';
-    cancel.textContent = 'Cancel recording';
+    start.textContent = labels.record;
+    cancel.textContent = labels.cancel;
     cancel.hidden = true;
     state.setAttribute('role', 'status');
     let poll;
@@ -74,8 +103,8 @@ function recordingControls(programme) {
         current = job;
         const running = job.State === 'New' || job.State === 'InProgress';
         const messages = {
-            New: 'Recording queued', InProgress: `Recording ${job.Progress ?? 0}%`,
-            Completed: 'Saved to Recordings', Cancelled: 'Recording cancelled', Error: 'Recording failed'
+            New: labels.queued, InProgress: labels.progress(job.Progress ?? 0),
+            Completed: labels.saved, Cancelled: labels.cancelled, Error: labels.failed
         };
         start.disabled = running || job.State === 'Completed';
         cancel.hidden = !running;
@@ -90,7 +119,7 @@ function recordingControls(programme) {
                     render(await request(route), revision);
                 } catch (error) {
                     if (revision === version) {
-                        state.textContent = error.message;
+                        state.textContent = labels.requestFailed(error.statusCode);
                         start.disabled = false;
                     }
                 }
@@ -104,7 +133,7 @@ function recordingControls(programme) {
         try {
             render(await request(route, { method: 'POST' }), revision);
         } catch (error) {
-            state.textContent = error.message;
+            state.textContent = labels.requestFailed(error.statusCode);
             start.disabled = false;
         }
     });
@@ -119,7 +148,7 @@ function recordingControls(programme) {
             await request(cancelRoute, { method: 'DELETE' });
             render({ State: 'Cancelled' }, revision);
         } catch (error) {
-            state.textContent = error.message;
+            state.textContent = labels.requestFailed(error.statusCode);
             if (current) {
                 render(current, revision);
             }
@@ -140,7 +169,7 @@ async function loadGuide() {
         return;
     }
 
-    status.textContent = 'Loading programmes…';
+    status.textContent = labels.loading;
     const [year, month, day] = date.value.split('-').map(Number);
     const from = new Date(year, month - 1, day);
     const to = new Date(year, month - 1, day + 1);
@@ -151,7 +180,7 @@ async function loadGuide() {
             return;
         }
 
-        status.textContent = Items.length ? '' : 'No archived programmes for this channel and date.';
+        status.textContent = Items.length ? '' : labels.empty;
         for (const programme of Items) {
             const item = document.createElement('li');
             const title = document.createElement('strong');
@@ -180,11 +209,11 @@ async function loadGuide() {
 function showRequestError(error) {
     if (error.statusCode === 401) {
         signOut();
-        status.textContent = 'Sign in with your Jellyfin account.';
+        status.textContent = labels.expired;
     } else if (error.statusCode === 403) {
-        status.textContent = 'This account does not have access to Live TV.';
+        status.textContent = labels.denied;
     } else {
-        status.textContent = error.message;
+        status.textContent = labels.requestFailed(error.statusCode);
     }
 }
 
@@ -210,7 +239,7 @@ async function openGuide() {
     date.value = today;
     channel.replaceChildren(...channels.map(item => new Option(item.Name, item.Id)));
     if (!window.StartDate || !channels.length) {
-        status.textContent = 'No TV archive is available for this account.';
+        status.textContent = labels.unavailable;
         return;
     }
     await loadGuide();

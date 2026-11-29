@@ -5,11 +5,11 @@ const locale = () => document.documentElement.lang || navigator.language;
 const labelsForPage = () => locale().toLowerCase().startsWith('pl') ? {
     archive: 'Data w archiwum', play: 'Odtwórz z archiwum', record: 'Nagraj z archiwum',
     cancel: 'Anuluj nagranie', close: 'Zamknij', saved: 'Zapisano w nagraniach',
-    queued: 'Nagranie w kolejce', failed: 'Operacja nie powiodła się'
+    queued: 'Nagranie w kolejce', cancelled: 'Nagranie anulowane', progress: value => `Nagrywanie: ${value}%`, failed: 'Operacja nie powiodła się'
 } : {
     archive: 'Archive date', play: 'Play from archive', record: 'Record from archive',
     cancel: 'Cancel recording', close: 'Close', saved: 'Saved to Recordings',
-    queued: 'Recording queued', failed: 'The operation failed'
+    queued: 'Recording queued', cancelled: 'Recording cancelled', progress: value => `Recording ${value}%`, failed: 'The operation failed'
 };
 
 const css = document.createElement('link');
@@ -238,7 +238,11 @@ function attachActions(dialog, programme, client) {
         cancel.hidden = !running;
         progress.hidden = !running;
         progress.value = job.Progress ?? 0;
-        status.textContent = job.State === 'Completed' ? labels.saved : job.State === 'Error' ? labels.failed : running ? labels.queued : '';
+        const messages = {
+            Completed: labels.saved, Error: labels.failed, New: labels.queued,
+            InProgress: labels.progress(job.Progress ?? 0), Cancelled: labels.cancelled
+        };
+        status.textContent = messages[job.State] ?? '';
         if (running) {
             clearTimeout(poll);
             poll = setTimeout(async () => {
