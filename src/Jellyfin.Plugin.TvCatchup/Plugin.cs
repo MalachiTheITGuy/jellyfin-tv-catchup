@@ -1,12 +1,24 @@
+using Jellyfin.Plugin.TvCatchup.Sources;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
+using MediaBrowser.Model.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Jellyfin.Plugin.TvCatchup;
 
-public sealed class Plugin : BasePlugin
+public sealed class Plugin : BasePlugin<CatchupConfiguration>
 {
+    public Plugin(IApplicationPaths paths, IXmlSerializer serializer)
+        : base(paths, serializer)
+    {
+        Instance = this;
+    }
+
+    public static Plugin? Instance { get; private set; }
+
     public override string Name => "IPTV Catch-up";
 
     public override Guid Id => new("26104f9d-743e-42a8-a043-f2ce65edec27");
@@ -16,7 +28,11 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
-        serviceCollection.AddSingleton(TimeProvider.System);
+        serviceCollection.TryAddSingleton(TimeProvider.System);
         serviceCollection.AddSingleton<CatchupUrlResolver>();
+        serviceCollection.AddSingleton<CatchupHistory>();
+        serviceCollection.AddHttpClient(CatchupHistory.HttpClientName)
+            .RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
     }
 }
