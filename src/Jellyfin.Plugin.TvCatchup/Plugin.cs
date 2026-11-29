@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.TvCatchup.Playback;
 using Jellyfin.Plugin.TvCatchup.Sources;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
@@ -31,6 +32,8 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.TryAddSingleton(TimeProvider.System);
         serviceCollection.AddSingleton<CatchupUrlResolver>();
         serviceCollection.AddSingleton<CatchupHistory>();
+        serviceCollection.AddSingleton<ArchivePlayback>();
+        serviceCollection.AddHostedService(services => services.GetRequiredService<ArchivePlayback>());
         serviceCollection.AddHttpClient(CatchupHistory.HttpClientName)
             .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });

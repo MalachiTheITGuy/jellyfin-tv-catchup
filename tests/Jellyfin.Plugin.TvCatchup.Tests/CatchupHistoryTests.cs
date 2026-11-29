@@ -199,7 +199,7 @@ public sealed class CatchupHistoryTests : IDisposable
         }
     }
 
-    private sealed class TestPaths(string path) : IApplicationPaths
+    internal sealed class TestPaths(string path) : IApplicationPaths
     {
         public string ProgramDataPath => throw new NotSupportedException();
         public string WebPath => throw new NotSupportedException();
@@ -212,7 +212,7 @@ public sealed class CatchupHistoryTests : IDisposable
         public string ConfigurationDirectoryPath => throw new NotSupportedException();
         public string SystemConfigurationFilePath => throw new NotSupportedException();
         public string CachePath => throw new NotSupportedException();
-        public string TempDirectory => throw new NotSupportedException();
+        public string TempDirectory => path;
         public string VirtualDataPath => throw new NotSupportedException();
         public string TrickplayPath => throw new NotSupportedException();
         public string BackupPath => throw new NotSupportedException();
