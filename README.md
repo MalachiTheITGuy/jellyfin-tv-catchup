@@ -2,6 +2,8 @@
 
 Play a completed IPTV programme from the Live TV guide in Jellyfin Web 12.4. The plugin imports historical XMLTV entries, then sends the provider's archived MPEG-TS media to the browser as HLS. The Web patch adds the programme action to the guide.
 
+For catch-up DVR, see the [native server patch instructions](server/README.md).
+
 See the [implementation plan](DRAFT.md) for the design and review steps.
 
 ## Install the plugin

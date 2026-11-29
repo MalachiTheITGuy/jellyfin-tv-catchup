@@ -1,6 +1,95 @@
+diff --git a/src/components/guide/catchupDvr.js b/src/components/guide/catchupDvr.js
+new file mode 100644
+index 0000000..5e19633
+--- /dev/null
++++ b/src/components/guide/catchupDvr.js
+@@ -0,0 +1,83 @@
++import globalize from '../../lib/globalize';
++
++export default function bindCatchupDvr(dialog, apiClient, program) {
++    const record = dialog.querySelector('.catchupRecord');
++    const cancel = dialog.querySelector('.catchupCancelRecording');
++    const progress = dialog.querySelector('.catchupRecordingProgress');
++    const status = dialog.querySelector('.catchupRecordingStatus');
++    if (!program.CanRecordFromArchive) {
++        return undefined;
++    }
++
++    record.classList.remove('hide');
++    const url = apiClient.getUrl(`Catchup/Recordings/${encodeURIComponent(program.Id)}`);
++    let timeout;
++    let closed = false;
++    let timerId;
++
++    function render(result) {
++        if (closed) {
++            return;
++        }
++
++        timerId = result?.TimerId;
++        const state = result?.State;
++        const active = state === 'New' || state === 'InProgress';
++        const labels = {
++            New: 'ArchiveRecordingQueued',
++            InProgress: 'ArchiveRecordingInProgress',
++            Completed: 'ArchiveRecordingCompleted',
++            Error: 'ArchiveRecordingFailed',
++            Cancelled: 'ArchiveRecordingCancelled'
++        };
++        status.textContent = labels[state] ? globalize.translate(labels[state]) : '';
++        progress.value = Number.isFinite(result?.Progress) ? result.Progress : 0;
++        progress.classList.toggle('hide', !active);
++        record.disabled = active || state === 'Completed' || state === 'Error';
++        cancel.classList.toggle('hide', !active || !timerId);
++        if (active) {
++            poll();
++        }
++    }
++
++    function poll() {
++        clearTimeout(timeout);
++        timeout = setTimeout(() => {
++            apiClient.getJSON(url).then(render).catch(() => {
++                if (!closed) {
++                    status.textContent = globalize.translate('ArchiveRecordingStatusUnavailable');
++                    poll();
++                }
++            });
++        }, 1500);
++    }
++
++    record.addEventListener('click', () => {
++        record.disabled = true;
++        status.textContent = globalize.translate('ArchiveRecordingQueued');
++        apiClient.ajax({ url, type: 'POST', dataType: 'json' }).then(render).catch(() => {
++            if (!closed) {
++                record.disabled = false;
++                status.textContent = globalize.translate('ArchiveRecordingFailed');
++            }
++        });
++    });
++
++    cancel.addEventListener('click', () => {
++        const cancelUrl = apiClient.getUrl(`LiveTv/Timers/${encodeURIComponent(timerId)}`);
++        apiClient.ajax({ url: cancelUrl, type: 'DELETE' }).then(() => {
++            clearTimeout(timeout);
++            render({ State: 'Cancelled' });
++        }).catch(() => {
++            if (!closed) {
++                status.textContent = globalize.translate('ArchiveRecordingStatusUnavailable');
++            }
++        });
++    });
++
++    apiClient.getJSON(url).then(render).catch(() => undefined);
++    return () => {
++        closed = true;
++        clearTimeout(timeout);
++    };
++}
 diff --git a/src/components/guide/catchupGuide.js b/src/components/guide/catchupGuide.js
 new file mode 100644
-index 0000000..1d5519d
+index 0000000..b16cfb3
 --- /dev/null
 +++ b/src/components/guide/catchupGuide.js
 @@ -0,0 +1,94 @@
@@ -54,7 +143,7 @@ index 0000000..1d5519d
 +
 +export function mergeCatchupPrograms(programs, archives, channels, serverId) {
 +    const visibleChannels = new Map(channels.map(channel => [channelKey(channel.Id), channel.Id]));
-+    const remaining = new Map(archives.filter(archive => archive.CanCatchup)
++    const remaining = new Map(archives.filter(archive => archive.CanCatchup || archive.CanRecordFromArchive)
 +        .map(archive => [programKey(archive), archive]));
 +    const merged = programs.map(program => {
 +        const key = programKey(program);
@@ -237,15 +326,16 @@ index 0000000..2fc9e4e
 +});
 diff --git a/src/components/guide/catchupPlayer.js b/src/components/guide/catchupPlayer.js
 new file mode 100644
-index 0000000..d579543
+index 0000000..9266d9e
 --- /dev/null
 +++ b/src/components/guide/catchupPlayer.js
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,160 @@
 +import globalize from '../../lib/globalize';
 +import dialogHelper from '../dialogHelper/dialogHelper';
 +import layoutManager from '../layoutManager';
 +import { playbackManager } from '../playback/playbackmanager';
 +import { startCatchupPlayback, stopCatchupPlayback } from './catchupGuide';
++import bindCatchupDvr from './catchupDvr';
 +import './catchupPlayer.scss';
 +
 +export default function showCatchupPlayer(apiClient, program, nativeProgramId) {
@@ -263,6 +353,10 @@ index 0000000..d579543
 +        + '<video class="catchupVideo hide" controls playsinline></video>'
 +        + '<p class="catchupError hide" role="alert">${ErrorDefault}</p>'
 +        + '<button is="emby-button" type="button" class="catchupPlay">${PlayFromArchive}</button>'
++        + '<p class="catchupRecordingStatus" role="status"></p>'
++        + '<progress class="catchupRecordingProgress hide" aria-label="${ArchiveRecordingInProgress}" max="100" value="0"></progress>'
++        + '<button is="emby-button" type="button" class="catchupRecord hide">${RecordFromArchive}</button>'
++        + '<button is="emby-button" type="button" class="catchupCancelRecording hide">${CancelRecording}</button>'
 +        + '<button is="emby-button" type="button" class="catchupDetails hide">${ItemDetails}</button>'
 +        + '<button is="emby-button" type="button" class="catchupClose">${ButtonClose}</button>',
 +        'core'
@@ -278,6 +372,8 @@ index 0000000..d579543
 +    const play = dialog.querySelector('.catchupPlay');
 +    const close = dialog.querySelector('.catchupClose');
 +    const error = dialog.querySelector('.catchupError');
++    play.classList.toggle('hide', !program.CanCatchup);
++    const unbindDvr = bindCatchupDvr(dialog, apiClient, program);
 +    let hls;
 +    let session;
 +    let closed = false;
@@ -304,6 +400,7 @@ index 0000000..d579543
 +    function closePlayer() {
 +        if (!closed) {
 +            closed = true;
++            unbindDvr?.();
 +            disposeMedia();
 +        }
 +    }
@@ -410,7 +507,7 @@ index 0000000..bb7c1c5
 +    max-height: 70vh;
 +}
 diff --git a/src/components/guide/guide.js b/src/components/guide/guide.js
-index 541d8ac..2232502 100644
+index 541d8ac..95fdafe 100644
 --- a/src/components/guide/guide.js
 +++ b/src/components/guide/guide.js
 @@ -31,6 +31,7 @@ import '../../elements/emby-scroller/emby-scroller';
@@ -575,7 +672,7 @@ index 541d8ac..2232502 100644
 
              const isAttribute = endPercent >= 2 ? ' is="emby-programcell"' : '';
 +            const archiveAttributes = program.CatchupProgram ?
-+                ` data-catchup="true" aria-label="${escapeHtml(program.Name)} — ${escapeHtml(globalize.translate('PlayFromArchive'))}"` :
++                ` data-catchup="true" aria-label="${escapeHtml(program.Name)} — ${escapeHtml(globalize.translate(program.CatchupProgram.CanCatchup ? 'PlayFromArchive' : 'RecordFromArchive'))}"` :
 +                '';
 
 -            html += '<button' + isAttribute + ' data-action="' + clickAction + '"' + timerAttributes + ' data-channelid="' + program.ChannelId + '" data-id="' + program.Id + '" data-serverid="' + program.ServerId + '" data-startdate="' + program.StartDate + '" data-enddate="' + program.EndDate + '" data-type="' + program.Type + '" class="' + cssClass + '" style="left:' + startPercent + '%;width:' + endPercent + '%;">';
@@ -798,13 +895,20 @@ index 541d8ac..2232502 100644
              let scrollToTimeMs;
              if (scrollWidth) {
 diff --git a/src/strings/en-us.json b/src/strings/en-us.json
-index 596b96f..0e72890 100755
+index 596b96f..1ce7ec1 100755
 --- a/src/strings/en-us.json
 +++ b/src/strings/en-us.json
-@@ -1433,6 +1433,7 @@
+@@ -1433,6 +1433,14 @@
      "PlaybackRate": "Playback Speed",
      "PlayCount": "Play count",
      "Played": "Played",
++    "RecordFromArchive": "Record from archive",
++    "ArchiveRecordingQueued": "Recording queued",
++    "ArchiveRecordingInProgress": "Recording from archive",
++    "ArchiveRecordingCompleted": "Saved to Recordings",
++    "ArchiveRecordingFailed": "Archive recording failed",
++    "ArchiveRecordingCancelled": "Recording cancelled",
++    "ArchiveRecordingStatusUnavailable": "Recording status is unavailable",
 +    "PlayFromArchive": "Play from archive",
      "PlayFromBeginning": "Play from beginning",
      "PlaylistError.AddFailed": "Error adding to playlist",

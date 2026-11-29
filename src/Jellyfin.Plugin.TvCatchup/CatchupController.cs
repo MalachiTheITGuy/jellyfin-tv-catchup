@@ -45,7 +45,7 @@ public sealed class CatchupController(
             return Forbid();
         }
 
-        if (!CanPlayArchive(user))
+        if (!CanPlayArchive(user) && !CanRecordArchive(user))
         {
             return new GuideWindow(null);
         }
@@ -73,7 +73,7 @@ public sealed class CatchupController(
             return Forbid();
         }
 
-        if (!CanPlayArchive(user))
+        if (!CanPlayArchive(user) && !CanRecordArchive(user))
         {
             return new GuideResult([], null);
         }
@@ -84,7 +84,8 @@ public sealed class CatchupController(
             .Where(HasSupportedDuration)
             .Select(programme =>
             new GuideProgramme(programme.Id, programme.ChannelId, programme.Name, programme.Overview,
-                programme.Start, programme.End)).ToArray();
+                programme.Start, programme.End, CanPlayArchive(user),
+                CanRecordArchive(user))).ToArray();
         return new GuideResult(items, history.GetWindowStart(configuration, ids));
     }
 
@@ -190,6 +191,15 @@ public sealed class CatchupController(
             ? programme : null;
     }
 
+    private static bool CanRecordArchive(User user)
+    {
+#if NATIVE_DVR
+        return user.HasPermission(PermissionKind.EnableLiveTvManagement);
+#else
+        return false;
+#endif
+    }
+
     private static bool CanPlayArchive(User user) =>
         user.HasPermission(PermissionKind.EnableMediaPlayback)
         && user.HasPermission(PermissionKind.EnableVideoPlaybackTranscoding)
@@ -223,13 +233,12 @@ public sealed class CatchupController(
         [property: JsonPropertyName("Name")] string Name,
         [property: JsonPropertyName("Overview")] string? Overview,
         [property: JsonPropertyName("StartDate")] DateTimeOffset StartDate,
-        [property: JsonPropertyName("EndDate")] DateTimeOffset EndDate)
+        [property: JsonPropertyName("EndDate")] DateTimeOffset EndDate,
+        [property: JsonPropertyName("CanCatchup")] bool CanCatchup,
+        [property: JsonPropertyName("CanRecordFromArchive")] bool CanRecordFromArchive)
     {
         [JsonPropertyName("Type")]
         public string Type => "Program";
-
-        [JsonPropertyName("CanCatchup")]
-        public bool CanCatchup => true;
     }
 
     public sealed record PlaybackResult(
