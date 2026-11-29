@@ -19,28 +19,14 @@ async function main() {
         await page.waitForURL(/home/);
         await page.locator('a[href*="livetv?tab=1"]:visible').first().click();
 
-        const date = page.locator('.tvArchiveDate input:visible').first();
-        const native = await page.evaluate(async () => {
-            const client = window.ApiClient;
-            const now = new Date();
-            const result = await client.getLiveTvPrograms({
-                UserId: client.getCurrentUserId(), MaxStartDate: now.toISOString(),
-                MinEndDate: new Date(now.getTime() - 1_800_000).toISOString(), EnableTotalRecordCount: true
-            });
-            return result.Items.find(item => new Date(item.EndDate) < now)?.Id;
-        });
-        assert(native, 'Expected a recently ended programme in the stock guide');
-        await date.waitFor();
-        await date.dispatchEvent('change');
-        const nativeCell = page.locator(`.programCell[data-id="${native}"]:visible`).first();
-        await nativeCell.click();
-        const nativeDialog = page.locator('.recordingDialog.tvArchiveActions:not(.tvArchiveDialog):visible').last();
-        await nativeDialog.getByRole('button', { name: 'Record from archive' }).waitFor();
-        await nativeDialog.locator('.btnCancel').click();
-
-        const previous = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-        await date.fill(previous);
-        await date.dispatchEvent('change');
+        const midnight = new Date();
+        midnight.setUTCHours(0, 0, 0, 0);
+        const yesterday = new Date(midnight.getTime() - 86_400_000);
+        const previous = yesterday.toISOString().slice(0, 10);
+        const previousTab = page.locator(`.guide-date-tab-button.tvArchiveDay[data-date="${yesterday.getTime()}"]:visible`);
+        await previousTab.click();
+        await page.locator(`.guide-date-tab-button.tvArchiveDay.emby-tab-button-active[data-date="${yesterday.getTime()}"]`).waitFor();
+        assert.equal(await page.locator('.tvArchiveDate').count(), 0);
 
         const programme = page.locator(`.programCell[data-startdate^="${previous}"]:visible`).last();
         await programme.click();
@@ -57,7 +43,7 @@ async function main() {
         });
         await dialog.getByRole('button', { name: 'Record from archive' }).click();
         await dialog.getByText('Saved to Recordings', { exact: true }).waitFor();
-        console.log('Stock Web enhanced the native dialog and opened, played, and recorded a prior-day programme.');
+        console.log('Stock Web date tabs opened, played, and recorded a prior-day programme.');
     } finally {
         await browser.close();
     }

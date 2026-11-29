@@ -1,13 +1,13 @@
 const integrations = new WeakMap();
 const dialogActions = new WeakMap();
-const datePickers = new WeakSet();
+const dateTabs = new WeakMap();
 const locale = () => document.documentElement.lang || navigator.language;
 const labelsForPage = () => locale().toLowerCase().startsWith('pl') ? {
-    archive: 'Data w archiwum', play: 'Odtwórz z archiwum', record: 'Nagraj z archiwum',
+    play: 'Odtwórz z archiwum', record: 'Nagraj z archiwum',
     cancel: 'Anuluj nagranie', close: 'Zamknij', saved: 'Zapisano w nagraniach',
     queued: 'Nagranie w kolejce', cancelled: 'Nagranie anulowane', progress: value => `Nagrywanie: ${value}%`, failed: 'Operacja nie powiodła się'
 } : {
-    archive: 'Archive date', play: 'Play from archive', record: 'Record from archive',
+    play: 'Play from archive', record: 'Record from archive',
     cancel: 'Cancel recording', close: 'Close', saved: 'Saved to Recordings',
     queued: 'Recording queued', cancelled: 'Recording cancelled', progress: value => `Recording ${value}%`, failed: 'The operation failed'
 };
@@ -90,56 +90,62 @@ function install(client) {
     return state;
 }
 
-function dateText(date) {
-    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
-}
+function addArchiveTabs(tabs, client) {
+    let state = dateTabs.get(tabs);
+    if (!state || state.client !== client) {
+        state = { client };
+        dateTabs.set(tabs, state);
+        apiGet(client, 'Catchup/Window').then(({ StartDate }) => {
+            if (StartDate && dateTabs.get(tabs) === state) {
+                state.start = new Date(StartDate);
+                state.start.setHours(0, 0, 0, 0);
+                scheduleRefresh();
+            }
+        }).catch(() => {
+            // Keep the standard guide when archive data is unavailable.
+        });
+    }
 
-async function attachDate(tabs, client) {
-    if (datePickers.has(tabs)) {
+    const slider = tabs.querySelector('.emby-tabs-slider');
+    const first = slider?.querySelector('.guide-date-tab-button');
+    if (!state.start || !first || first.classList.contains('tvArchiveDay')) {
         return;
     }
 
-    datePickers.add(tabs);
-    try {
-        const { StartDate } = await apiGet(client, 'Catchup/Window');
-        if (!StartDate || !tabs.isConnected) {
-            return;
-        }
+    const limit = new Date(Number(first.dataset.date));
+    limit.setHours(0, 0, 0, 0);
+    if (state.start >= limit) {
+        return;
+    }
 
-        const label = document.createElement('label');
-        label.className = 'tvArchiveDate';
-        label.textContent = labelsForPage().archive;
-        const input = document.createElement('input');
-        input.type = 'date';
-        input.min = dateText(new Date(StartDate));
-        input.max = dateText(new Date());
-        input.value = input.max;
-        label.append(input);
-        tabs.before(label);
-        input.addEventListener('change', () => {
-            if (!input.value || !input.validity.valid) {
-                return;
-            }
+    const weekday = new Intl.DateTimeFormat(locale(), { weekday: 'short' });
+    const fullDate = new Intl.DateTimeFormat(locale(), { dateStyle: 'full' });
+    const fragment = document.createDocumentFragment();
+    for (const day = new Date(state.start); day < limit; day.setDate(day.getDate() + 1)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'emby-button emby-tab-button guide-date-tab-button tvArchiveDay';
+        button.dataset.date = day.getTime();
+        button.setAttribute('aria-label', fullDate.format(day));
+        const text = document.createElement('div');
+        text.className = 'emby-button-foreground';
+        text.append(weekday.format(day), document.createElement('br'), String(day.getDate()));
+        button.append(text);
+        fragment.append(button);
+    }
 
-            const [year, month, day] = input.value.split('-').map(Number);
-            const selected = new Date(year, month - 1, day);
-            const slider = tabs.querySelector('.emby-tabs-slider');
-            if (!slider) {
-                return;
-            }
+    slider.prepend(fragment);
+    slider.querySelectorAll('.guide-date-tab-button').forEach((button, index) => {
+        button.dataset.index = index;
+    });
+    const selected = slider.querySelector('.emby-tab-button-active');
+    if (selected) {
+        tabs.selectedTabIndex = Number(selected.dataset.index);
+    }
 
-            slider.querySelector('.tvArchiveSyntheticDate')?.remove();
-            const button = document.createElement('button');
-            button.className = 'guide-date-tab-button tvArchiveSyntheticDate';
-            button.hidden = true;
-            button.dataset.date = selected.getTime();
-            slider.append(button);
-            tabs.dispatchEvent(new CustomEvent('tabchange', {
-                detail: { selectedTabIndex: tabs.querySelectorAll('.guide-date-tab-button').length - 1 }
-            }));
-        });
-    } catch {
-        // Keep the standard guide when archive data is unavailable.
+    tabs.refresh?.();
+    if (selected) {
+        tabs.scroller?.toCenter(selected, false);
     }
 }
 
@@ -375,7 +381,7 @@ function refresh() {
     const client = window.ApiClient;
     if (tabs && client) {
         install(client);
-        attachDate(tabs, client);
+        addArchiveTabs(tabs, client);
     }
 
     if (pending) {

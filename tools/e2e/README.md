@@ -109,4 +109,4 @@ Use the same stock test container and viewer as the stock archive page test. Ena
 node tools/e2e/web-integration.cjs
 ```
 
-The test opens a recently ended programme in the native dialog, then selects a programme from yesterday, plays the archive, and starts a recording from the injected controls.
+The test selects yesterday from the standard date bar, opens a programme, plays the archive, and starts a recording from the injected controls.
