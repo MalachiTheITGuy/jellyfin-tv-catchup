@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.0.8.0",
+        "targetAbi": "12.4.0.0",
+        "timestamp": "2026-11-30T08:00:09.731973+00:00",
+        "changelog": "Report HLS archive validation failures and programme time coverage without logging provider URLs.",
+        "sourceUrl": "https://github.com/cvgore/jellyfin-tv-catchup/releases/download/v1.0.8/jellyfin-iptv-catchup-1.0.8-linux-amd64.zip",
+        "checksum": "87af8cdeb29a5295d26d7eae574858a6"
+      },
+      {
         "version": "1.0.7.0",
         "targetAbi": "12.4.0.0",
         "timestamp": "2026-11-30T07:55:26.738231+00:00",
