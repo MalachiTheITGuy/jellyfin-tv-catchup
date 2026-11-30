@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -51,7 +52,14 @@ public sealed class CatchupHistory(
                     !cancellationToken.IsCancellationRequested
                     && failure is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or XmlException or OperationCanceledException)
                 {
-                    logger.LogWarning("Catch-up refresh failed for one configured source ({ErrorType}).", failure.GetType().Name);
+                    if (failure is XmlException xml)
+                    {
+                        logger.LogWarning("Catch-up XMLTV could not be parsed at line {Line}, column {Column}.", xml.LineNumber, xml.LinePosition);
+                    }
+                    else
+                    {
+                        logger.LogWarning("Catch-up refresh failed for one configured source ({ErrorType}).", failure.GetType().Name);
+                    }
                     await RemoveExpiredAsync(source, cancellationToken);
                 }
             }
@@ -133,7 +141,13 @@ public sealed class CatchupHistory(
         await using var guideStream = await guideResponse.Content.ReadAsStreamAsync(cancellationToken);
         var guideMappings = mappedChannels.ToLookup(id => source.GuideIds.GetValueOrDefault(id, id), StringComparer.Ordinal);
         var guideIds = guideMappings.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
-        var entries = await CatchupXmlTv.ReadAsync(guideStream, guideIds, cancellationToken);
+        var extension = Path.GetExtension(source.Guide.AbsolutePath);
+        var gzip = extension.Equals(".gz", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".gzip", StringComparison.OrdinalIgnoreCase)
+            || guideResponse.Content.Headers.ContentEncoding.Contains("gzip", StringComparer.OrdinalIgnoreCase)
+            || guideResponse.Content.Headers.ContentType?.MediaType is "application/gzip" or "application/x-gzip";
+        await using var decompressed = gzip ? new GZipStream(guideStream, CompressionMode.Decompress, leaveOpen: true) : null;
+        var entries = await CatchupXmlTv.ReadAsync(decompressed ?? guideStream, guideIds, cancellationToken);
 
         var now = clock.GetUtcNow();
         var channels = mappedChannels.ToDictionary(tvgId => source.Mappings[tvgId], tvgId => playlist[tvgId]);
