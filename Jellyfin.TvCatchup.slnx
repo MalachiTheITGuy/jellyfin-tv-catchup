@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jellyfin.Plugin.TvCatchup/Jellyfin.Plugin.TvCatchup.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jellyfin.Plugin.TvCatchup.Tests/Jellyfin.Plugin.TvCatchup.Tests.csproj" />
+  </Folder>
+</Solution>
