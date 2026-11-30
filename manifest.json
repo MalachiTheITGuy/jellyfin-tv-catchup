@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.0.10.0",
+        "targetAbi": "12.4.0.0",
+        "timestamp": "2026-11-30T08:12:02.031336+00:00",
+        "changelog": "Stream the provider HLS archive through Jellyfin without buffering the whole programme or requiring HLS programme timestamps for playback.",
+        "sourceUrl": "https://github.com/cvgore/jellyfin-tv-catchup/releases/download/v1.0.10/jellyfin-iptv-catchup-1.0.10-linux-amd64.zip",
+        "checksum": "5affb9a9e051d58c4beb8235a6828780"
+      },
+      {
         "version": "1.0.9.0",
         "targetAbi": "12.4.0.0",
         "timestamp": "2026-11-30T08:04:53.063473+00:00",
