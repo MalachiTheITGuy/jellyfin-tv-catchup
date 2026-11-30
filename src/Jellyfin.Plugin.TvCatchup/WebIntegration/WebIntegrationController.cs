@@ -18,7 +18,7 @@ public sealed class WebIntegrationController : ControllerBase
 
     private IActionResult GetResource(string name, string type)
     {
-        if (Plugin.Instance?.Configuration.EnableWebIntegration != true)
+        if (Plugin.Instance?.Configuration.DisableWebIntegration != false)
         {
             return NotFound();
         }

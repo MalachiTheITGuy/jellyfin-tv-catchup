@@ -93,7 +93,7 @@ Remove the disposable test server and its test data with `docker rm -f -v catchu
 
 ## Stock Web guide integration test
 
-Use a stock Jellyfin 12.4 test container with the standard plugin build. Grant Live TV access and recording management to the test viewer. Enable `EnableWebIntegration` in the plugin configuration and open `/web/` through the test server.
+Use a stock Jellyfin 12.4 test container with the standard plugin build. Grant Live TV access and recording management to the test viewer. Leave Web integration enabled and open `/web/` through the test server.
 
 ```sh
 node tools/e2e/web-integration.cjs

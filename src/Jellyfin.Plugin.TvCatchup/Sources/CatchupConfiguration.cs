@@ -4,7 +4,7 @@ namespace Jellyfin.Plugin.TvCatchup.Sources;
 
 public sealed class CatchupConfiguration : BasePluginConfiguration
 {
-    public bool EnableWebIntegration { get; set; } = true;
+    public bool DisableWebIntegration { get; set; }
 
     public CatchupSourceConfiguration[] Sources { get; set; } = [];
 }

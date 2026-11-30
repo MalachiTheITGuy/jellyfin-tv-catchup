@@ -10,7 +10,7 @@ See the [implementation plan](DRAFT.md) for the design and review steps.
 
 With no manually configured sources, the plugin reads the HTTP or HTTPS M3U tuners and their assigned XMLTV guides from Jellyfin. It matches archive channels to the existing Live TV channels and uses channel mappings already configured for XMLTV. When a tuner has one applicable XMLTV guide, no duplicate source configuration is required.
 
-The plugin refreshes archive history at startup and every hour. Run **Refresh IPTV catch-up history** in **Scheduled Tasks** to refresh it sooner. Reload Jellyfin Web and open the guide. The Web integration is enabled by default on a new configuration.
+The plugin refreshes archive history at startup and every hour. Run **Refresh IPTV catch-up history** in **Scheduled Tasks** to refresh it sooner. Reload Jellyfin Web and open the guide. The Web integration is enabled by default, including when upgrading from an older configuration.
 
 Use manual sources for an ambiguous XMLTV assignment or an archive on a different origin. Existing manual sources take precedence.
 
@@ -83,10 +83,10 @@ Run the plugin tests with `dotnet test -c Release`. See the [end-to-end test ins
 
 ## Integrate catch-up in the stock Web guide
 
-To override the default, set this option in the plugin's `Jellyfin.Plugin.TvCatchup.xml` configuration, inside the `CatchupConfiguration` element.
+To disable Web integration, set this option in the plugin's `Jellyfin.Plugin.TvCatchup.xml` configuration, inside the `CatchupConfiguration` element.
 
 ```xml
-<EnableWebIntegration>true</EnableWebIntegration>
+<DisableWebIntegration>true</DisableWebIntegration>
 ```
 
 Restart Jellyfin and reload Web. The plugin adds its script when the server sends the built-in Web start page. This requires the Web client hosted by that Jellyfin server. The installed Web files stay on disk in their original form.
