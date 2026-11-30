@@ -329,7 +329,7 @@ new file mode 100644
 index 0000000..9266d9e
 --- /dev/null
 +++ b/src/components/guide/catchupPlayer.js
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,169 @@
 +import globalize from '../../lib/globalize';
 +import dialogHelper from '../dialogHelper/dialogHelper';
 +import layoutManager from '../layoutManager';
@@ -463,7 +463,16 @@ index 0000000..9266d9e
 +            }
 +
 +            if (Hls.isSupported()) {
-+                hls = new Hls({ startPosition: 0 });
++                const mediaPath = new URL('.', url);
++                hls = new Hls({
++                    startPosition: 0,
++                    xhrSetup(xhr, requestUrl) {
++                        const request = new URL(requestUrl, url);
++                        if (request.origin === mediaPath.origin && request.pathname.startsWith(mediaPath.pathname)) {
++                            xhr.setRequestHeader('Authorization', `MediaBrowser Token="${apiClient.accessToken()}"`);
++                        }
++                    }
++                });
 +                hls.on(Hls.Events.ERROR, (_, data) => {
 +                    if (data.fatal) {
 +                        showPlaybackError();
@@ -473,7 +482,7 @@ index 0000000..9266d9e
 +                hls.attachMedia(video);
 +            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
 +                video.addEventListener('loadedmetadata', seekToStart, { once: true });
-+                video.src = url;
++                video.src = apiClient.getUrl(`Catchup/Media/${session.token}/index.m3u8`, { ApiKey: apiClient.accessToken() });
 +            } else {
 +                showPlaybackError();
 +                return;

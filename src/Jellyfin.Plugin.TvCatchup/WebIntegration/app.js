@@ -319,23 +319,32 @@ function attachActions(dialog, programme, client) {
             }
 
             grant = result.Token;
-            const url = client.getUrl(result.Url);
+            const url = new URL(client.getUrl(result.Url), location.href);
             const Hls = await hlsLibrary();
             if (cleaned) {
                 return;
             }
 
             if (Hls?.isSupported()) {
-                hls = new Hls({ startPosition: 0 });
+                const mediaPath = new URL('.', url);
+                hls = new Hls({
+                    startPosition: 0,
+                    xhrSetup(xhr, requestUrl) {
+                        const request = new URL(requestUrl, url);
+                        if (request.origin === mediaPath.origin && request.pathname.startsWith(mediaPath.pathname)) {
+                            xhr.setRequestHeader('Authorization', `MediaBrowser Token="${client.accessToken()}"`);
+                        }
+                    }
+                });
                 hls.on(Hls.Events.ERROR, (_, error) => {
                     if (error.fatal && !cleaned) {
                         playbackFailed();
                     }
                 });
                 hls.attachMedia(player);
-                hls.loadSource(url);
+                hls.loadSource(url.href);
             } else if (player.canPlayType('application/vnd.apple.mpegurl')) {
-                player.src = url;
+                player.src = client.getUrl(result.Url, { ApiKey: client.accessToken() });
                 player.addEventListener('loadedmetadata', () => { player.currentTime = 0; }, { once: true });
             } else {
                 throw new Error('HLS is unavailable');

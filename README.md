@@ -54,7 +54,7 @@ The plugin supports two M3U archive profiles.
 
 Set the file permissions so that only the Jellyfin service account and administrators can read provider credentials.
 
-The player runs in the Web browser. Playback requires Live TV, media playback, and audio and video transcoding permissions. The plugin accepts MPEG-TS archives up to six hours long and keeps up to four playback sessions. The temporary media URL gives access to one programme. Keep this URL private.
+The player runs in the Web browser. Playback requires Live TV, media playback, and audio and video transcoding permissions. The plugin accepts MPEG-TS archives up to six hours long and keeps up to four playback sessions. Playback media requests require the Jellyfin account that opened the session. The Web HLS player sends the Jellyfin token as a header. Native HLS uses Jellyfin’s `ApiKey` URL parameter.
 
 ## Test with the IPTV fixture
 

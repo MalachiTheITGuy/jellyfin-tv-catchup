@@ -12,6 +12,7 @@ using MediaBrowser.Controller.LiveTv;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Jellyfin.Plugin.TvCatchup;
 
@@ -124,12 +125,11 @@ public sealed class CatchupController(
         return NoContent();
     }
 
-    [AllowAnonymous]
     [HttpGet("Media/{token:length(64)}/{name}")]
     public async Task<IActionResult> GetMedia(string token, string name, CancellationToken cancellationToken)
     {
         var grant = playback.Find(token);
-        if (grant is null || !CanReadMedia(grant))
+        if (grant is null || grant.UserId != UserId || !CanReadMedia(grant))
         {
             return NotFound();
         }
@@ -156,6 +156,20 @@ public sealed class CatchupController(
 
         try
         {
+            if (name == "index.m3u8" && Request.Query["ApiKey"] is { Count: 1 } keys)
+            {
+                var lines = await System.IO.File.ReadAllLinesAsync(path, cancellationToken).ConfigureAwait(false);
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    if (ArchivePlayback.IsMediaFile(lines[i]) && lines[i] != "index.m3u8")
+                    {
+                        lines[i] = QueryHelpers.AddQueryString(lines[i], "ApiKey", keys.ToString());
+                    }
+                }
+
+                return Content(string.Join('\n', lines) + "\n", "application/vnd.apple.mpegurl");
+            }
+
             var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return File(stream, name == "index.m3u8" ? "application/vnd.apple.mpegurl" : "video/mp2t");
         }
