@@ -14,7 +14,7 @@ internal sealed class WebIntegrationStartupFilter(IApplicationPaths paths, IConf
     {
         app.Use(async (context, forward) =>
         {
-            if (Plugin.Instance?.Configuration.EnableWebIntegration != true
+            if (Plugin.Instance?.Configuration.DisableWebIntegration != false
                 || !HttpMethods.IsGet(context.Request.Method))
             {
                 await forward(context).ConfigureAwait(false);
