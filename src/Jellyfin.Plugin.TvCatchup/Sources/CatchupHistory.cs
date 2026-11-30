@@ -119,7 +119,7 @@ public sealed class CatchupHistory(
         using var playlistResponse = await client.GetAsync(source.Playlist, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         EnsureFullResponse(playlistResponse);
         await playlistResponse.Content.LoadIntoBufferAsync(MaxPlaylistBytes, cancellationToken);
-        var playlist = CatchupPlaylist.Read(await playlistResponse.Content.ReadAsStringAsync(cancellationToken), source.ArchiveOrigin);
+        var playlist = CatchupPlaylist.Read(await playlistResponse.Content.ReadAsStringAsync(cancellationToken), source.Playlist, source.ArchiveOrigin);
         var mappedChannels = source.Mappings.Keys.Where(playlist.ContainsKey).ToHashSet(StringComparer.Ordinal);
 
         using var guideResponse = await client.GetAsync(source.Guide, HttpCompletionOption.ResponseHeadersRead, cancellationToken);

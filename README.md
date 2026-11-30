@@ -50,7 +50,7 @@ Use manual sources for an ambiguous XMLTV assignment or an archive on a differen
 The plugin supports two M3U archive profiles.
 
 - `catchup="default"` with `catchup-days` and a full `catchup-source` URL with `{utc}` and `{duration}`. Use `ArchiveOrigin` for a separate archive host.
-- `timeshift="N"` on a same-origin HLS channel. The plugin requests the channel with Unix `utc` and `lutc` query parameters. It checks the dates in the returned HLS media playlist and accepts same-origin, unencrypted MPEG-TS segments. Use the standard plugin build for recording this profile.
+- `timeshift="N"` on an HLS channel, including channels hosted separately from the M3U playlist. The plugin requests the channel with Unix `utc` and `lutc` query parameters. It checks the dates in the returned HLS media playlist and accepts unencrypted MPEG-TS segments on the HLS channel origin. Use the standard plugin build for recording this profile.
 
 Set the file permissions so that only the Jellyfin service account and administrators can read provider credentials.
 

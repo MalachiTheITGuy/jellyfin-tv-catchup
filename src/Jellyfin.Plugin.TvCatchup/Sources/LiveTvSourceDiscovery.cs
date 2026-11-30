@@ -57,7 +57,7 @@ public sealed class LiveTvSourceDiscovery(
                 response.EnsureSuccessStatusCode();
                 await response.Content.LoadIntoBufferAsync(8 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
                 var rejections = new Dictionary<string, int>(StringComparer.Ordinal);
-                var entries = CatchupPlaylist.Read(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false), playlist,
+                var entries = CatchupPlaylist.Read(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false), playlist, playlist,
                     reason => rejections[reason] = rejections.GetValueOrDefault(reason) + 1);
                 // Jellyfin 12.4 derives the M3U external ID from both the tuner URL and the stream URL.
                 var prefix = "m3u_" + tuner.Url.GetMD5().ToString("N", CultureInfo.InvariantCulture);

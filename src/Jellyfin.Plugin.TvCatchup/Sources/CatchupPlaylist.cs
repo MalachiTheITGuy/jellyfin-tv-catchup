@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.TvCatchup.Sources;
 
 internal static partial class CatchupPlaylist
 {
-    public static Dictionary<string, PlaylistChannel> Read(string playlist, Uri archiveOrigin, Action<string>? skipped = null)
+    public static Dictionary<string, PlaylistChannel> Read(string playlist, Uri playlistAddress, Uri archiveOrigin, Action<string>? skipped = null)
     {
         using var lines = new StringReader(playlist);
         if (lines.ReadLine() is not { } header ||
@@ -38,7 +38,7 @@ internal static partial class CatchupPlaylist
                 continue;
             }
 
-            AddChannel(attributes, line, archiveOrigin, channels, seen, skipped);
+            AddChannel(attributes, line, playlistAddress, archiveOrigin, channels, seen, skipped);
             hasChannel = true;
             attributes = null;
         }
@@ -54,6 +54,7 @@ internal static partial class CatchupPlaylist
     private static void AddChannel(
         Dictionary<string, string> attributes,
         string streamUrl,
+        Uri playlistAddress,
         Uri archiveOrigin,
         Dictionary<string, PlaylistChannel> channels,
         HashSet<string> seen,
@@ -81,12 +82,16 @@ internal static partial class CatchupPlaylist
                 return;
             }
 
-            if (!Uri.TryCreate(archiveOrigin, streamUrl, out var stream)
-                || !SourceAddress.TryParse(stream.AbsoluteUri, out stream)
-                || !SourceAddress.SameOrigin(stream, archiveOrigin)
-                || !stream.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+            if (!Uri.TryCreate(playlistAddress, streamUrl, out var stream)
+                || !SourceAddress.TryParse(stream.AbsoluteUri, out stream))
             {
-                skipped?.Invoke("unsupported-timeshift-stream");
+                skipped?.Invoke("invalid-timeshift-stream-url");
+                return;
+            }
+
+            if (!stream.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+            {
+                skipped?.Invoke("non-hls-timeshift-stream");
                 return;
             }
 
