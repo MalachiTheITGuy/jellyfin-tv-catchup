@@ -45,7 +45,7 @@ def make_clips(directory):
     return clips
 
 
-def handler(base_url, clips):
+def handler(base_url, clips, timeshift=False):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.serve_fixture(send_body=True)
@@ -58,12 +58,11 @@ def handler(base_url, clips):
             now = current_slot()
             path = request.path
             if path == "/playlist.m3u":
-                body = (
-                    f'#EXTM3U x-tvg-url="{base_url}/guide.xml"\n'
-                    f'#EXTINF:-1 tvg-id="{CHANNEL}" catchup="default" catchup-days="1" '
-                    f'catchup-source="{base_url}/archive.ts?utc={{utc}}&duration={{duration}}",'
-                    f'Catch-up Lab\n{base_url}/live.m3u8\n'
-                )
+                archive = ('timeshift="7"' if timeshift else
+                           f'catchup="default" catchup-days="1" '
+                           f'catchup-source="{base_url}/archive.ts?utc={{utc}}&duration={{duration}}"')
+                body = (f'#EXTM3U x-tvg-url="{base_url}/guide.xml"\n'
+                        f'#EXTINF:-1 tvg-id="{CHANNEL}" {archive},Catch-up Lab\n{base_url}/live.m3u8\n')
                 self.send_bytes(body.encode(), "audio/x-mpegurl", send_body)
             elif path == "/guide.xml":
                 guide = ET.Element("tv")
@@ -78,6 +77,24 @@ def handler(base_url, clips):
                 self.send_bytes(ET.tostring(guide, encoding="utf-8", xml_declaration=True),
                                 "application/xml", send_body)
             elif path == "/live.m3u8":
+                query = parse_qs(request.query)
+                if timeshift and "utc" in query:
+                    utc, lutc = query["utc"], query.get("lutc", [])
+                    if len(utc) != 1 or len(lutc) != 1 or not all(
+                            re.fullmatch(r"[0-9]{1,12}", stamp) for stamp in [utc[0], lutc[0]]):
+                        self.send_error(400, "Expected Unix UTC timestamps")
+                        return
+                    start = int(utc[0])
+                    if start % SLOT or not now - RETENTION <= start < now or int(lutc[0]) <= start:
+                        self.send_error(404, "No archive at this time")
+                        return
+                    when = datetime.fromtimestamp(start, timezone.utc).isoformat()
+                    body = (f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SLOT}\n"
+                            f"#EXT-X-PROGRAM-DATE-TIME:{when}\n#EXTINF:{SLOT},\n"
+                            f"/segment/{start}.ts\n#EXT-X-ENDLIST\n")
+                    self.send_bytes(body.encode(), "application/vnd.apple.mpegurl", send_body)
+                    return
+
                 first = now - 3 * SLOT
                 segments = [
                     f"#EXTINF:{SLOT},\n/segment/{start}.ts"
@@ -135,13 +152,14 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8097)
     parser.add_argument("--base-url", help="URL reachable from Jellyfin")
+    parser.add_argument("--timeshift", action="store_true", help="Serve HLS catch-up via utc and lutc.")
     args = parser.parse_args()
     if not shutil.which("ffmpeg"):
         parser.error("ffmpeg with libx264 is required")
     base_url = (args.base_url or f"http://127.0.0.1:{args.port}").rstrip("/")
     with TemporaryDirectory(prefix="jellyfin-catchup-") as temporary:
         clips = make_clips(Path(temporary))
-        with ThreadingHTTPServer((args.bind, args.port), handler(base_url, clips)) as server:
+        with ThreadingHTTPServer((args.bind, args.port), handler(base_url, clips, args.timeshift)) as server:
             print(f"Playlist: {base_url}/playlist.m3u", flush=True)
             try:
                 server.serve_forever()

@@ -4,7 +4,7 @@ namespace Jellyfin.Plugin.TvCatchup;
 
 public sealed class CatchupUrlResolver(TimeProvider clock)
 {
-    // Supports complete catchup-source URLs in the M3U "default" mode.
+    // Resolves absolute archive templates from the default and HLS timeshift playlist profiles.
     public Uri? Resolve(
         string sourceTemplate,
         int catchupDays,
@@ -27,7 +27,8 @@ public sealed class CatchupUrlResolver(TimeProvider clock)
 
         var address = sourceTemplate
             .Replace("{utc}", startSeconds.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{duration}", durationSeconds.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            .Replace("{duration}", durationSeconds.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{now}", now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
         return !address.Contains('{') && !address.Contains('}')
             && Uri.TryCreate(address, UriKind.Absolute, out var uri)

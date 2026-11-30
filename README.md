@@ -47,7 +47,12 @@ Use manual sources for an ambiguous XMLTV assignment or an archive on a differen
 
 5. Restart Jellyfin. In **Scheduled Tasks**, run **Refresh IPTV catch-up history**. Reload Jellyfin Web, then open the guide and select a completed programme.
 
-The M3U channel must have `catchup="default"`, a positive `catchup-days` value, and a full `catchup-source` URL with `{utc}` and `{duration}`. The archive URL must use the playlist origin. If the provider uses a separate archive host, set `<ArchiveOrigin>https://archive.example</ArchiveOrigin>` on that source. Set the file permissions so that only the Jellyfin service account and administrators can read provider credentials.
+The plugin supports two M3U archive profiles.
+
+- `catchup="default"` with `catchup-days` and a full `catchup-source` URL with `{utc}` and `{duration}`. Use `ArchiveOrigin` for a separate archive host.
+- `timeshift="N"` on a same-origin HLS channel. The plugin requests the channel with Unix `utc` and `lutc` query parameters. It checks the dates in the returned HLS media playlist and accepts same-origin, unencrypted MPEG-TS segments. Use the standard plugin build for recording this profile.
+
+Set the file permissions so that only the Jellyfin service account and administrators can read provider credentials.
 
 The player runs in the Web browser. Playback requires Live TV, media playback, and audio and video transcoding permissions. The plugin accepts MPEG-TS archives up to six hours long and keeps up to four playback sessions. The temporary media URL gives access to one programme. Keep this URL private.
 

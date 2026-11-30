@@ -66,6 +66,12 @@ public sealed class LiveTvSourceDiscovery(
                 {
                     var externalId = prefix + entry.StreamUrl.GetMD5().ToString("N", CultureInfo.InvariantCulture);
                     var matches = channels[externalId].Take(2).ToArray();
+                    if (matches.Length == 0 && Uri.TryCreate(playlist, entry.StreamUrl, out var absolute))
+                    {
+                        externalId = prefix + absolute.AbsoluteUri.GetMD5().ToString("N", CultureInfo.InvariantCulture);
+                        matches = channels[externalId].Take(2).ToArray();
+                    }
+
                     if (matches.Length == 1)
                     {
                         var overrides = guides[0].ChannelMappings;

@@ -159,11 +159,30 @@ public sealed partial class ArchivePlayback(
                     | UnixFileMode.UserExecute);
             }
             using var client = clients.CreateClient(CatchupHistory.HttpClientName);
-            using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, token)
-                .ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            await EncodeAsync(grant.Directory, durationSeconds, input, token).ConfigureAwait(false);
+            if (HlsArchive.IsPlaylist(source))
+            {
+                var transport = Path.Combine(grant.Directory, "source.ts");
+                try
+                {
+                    var offset = await HlsArchive.DownloadAsync(client, source, grant.Programme.Start,
+                        grant.Programme.End, transport, token).ConfigureAwait(false);
+                    await using var input = File.OpenRead(transport);
+                    await EncodeAsync(grant.Directory, durationSeconds, input, token, offset).ConfigureAwait(false);
+                }
+                finally
+                {
+                    File.Delete(transport);
+                }
+            }
+            else
+            {
+                using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, token)
+                    .ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                await EncodeAsync(grant.Directory, durationSeconds, input, token).ConfigureAwait(false);
+            }
+
             prepared = File.Exists(Path.Combine(grant.Directory, "index.m3u8"));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -184,7 +203,7 @@ public sealed partial class ArchivePlayback(
         }
     }
 
-    private async Task EncodeAsync(string directory, long durationSeconds, Stream input, CancellationToken token)
+    private async Task EncodeAsync(string directory, long durationSeconds, Stream input, CancellationToken token, TimeSpan offset = default)
     {
         var start = new ProcessStartInfo(encoder.EncoderPath)
         {
@@ -201,7 +220,8 @@ public sealed partial class ArchivePlayback(
         string[] arguments =
         [
             "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe",
-            "-f", "mpegts", "-i", "pipe:0", "-t", durationSeconds.ToString(CultureInfo.InvariantCulture),
+            "-f", "mpegts", "-i", "pipe:0", "-ss", offset.TotalSeconds.ToString(CultureInfo.InvariantCulture),
+            "-t", durationSeconds.ToString(CultureInfo.InvariantCulture),
             "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
             "-pix_fmt", "yuv420p", "-threads", "2",
             "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
