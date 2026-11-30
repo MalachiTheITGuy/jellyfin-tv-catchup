@@ -45,7 +45,7 @@ def make_clips(directory):
     return clips
 
 
-def handler(base_url, clips, timeshift=False):
+def handler(base_url, clips, timeshift=False, archive_timestamps=True):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.serve_fixture(send_body=True)
@@ -89,8 +89,9 @@ def handler(base_url, clips, timeshift=False):
                         self.send_error(404, "No archive at this time")
                         return
                     when = datetime.fromtimestamp(start, timezone.utc).isoformat()
+                    date_tag = f"#EXT-X-PROGRAM-DATE-TIME:{when}\n" if archive_timestamps else ""
                     body = (f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SLOT}\n"
-                            f"#EXT-X-PROGRAM-DATE-TIME:{when}\n#EXTINF:{SLOT},\n"
+                            f"{date_tag}#EXTINF:{SLOT},\n"
                             f"/segment/{start}.ts\n#EXT-X-ENDLIST\n")
                     self.send_bytes(body.encode(), "application/vnd.apple.mpegurl", send_body)
                     return
@@ -153,13 +154,14 @@ def main():
     parser.add_argument("--port", type=int, default=8097)
     parser.add_argument("--base-url", help="URL reachable from Jellyfin")
     parser.add_argument("--timeshift", action="store_true", help="Serve HLS catch-up via utc and lutc.")
+    parser.add_argument("--omit-archive-timestamps", action="store_true", help="Serve timeshift without PROGRAM-DATE-TIME.")
     args = parser.parse_args()
     if not shutil.which("ffmpeg"):
         parser.error("ffmpeg with libx264 is required")
     base_url = (args.base_url or f"http://127.0.0.1:{args.port}").rstrip("/")
     with TemporaryDirectory(prefix="jellyfin-catchup-") as temporary:
         clips = make_clips(Path(temporary))
-        with ThreadingHTTPServer((args.bind, args.port), handler(base_url, clips, args.timeshift)) as server:
+        with ThreadingHTTPServer((args.bind, args.port), handler(base_url, clips, args.timeshift, not args.omit_archive_timestamps)) as server:
             print(f"Playlist: {base_url}/playlist.m3u", flush=True)
             try:
                 server.serve_forever()

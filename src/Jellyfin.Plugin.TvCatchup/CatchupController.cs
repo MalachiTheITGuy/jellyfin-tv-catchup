@@ -129,8 +129,20 @@ public sealed class CatchupController(
     public async Task<IActionResult> GetMedia(string token, string name, CancellationToken cancellationToken)
     {
         var grant = playback.Find(token);
-        if (grant is null || !ArchivePlayback.IsMediaFile(name)
-            || !CanReadMedia(grant))
+        if (grant is null || !CanReadMedia(grant))
+        {
+            return NotFound();
+        }
+
+        if (grant.Hls is { } hls)
+        {
+            playback.MarkRead(grant);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, grant.Revoked.Token);
+            await hls.WriteAsync(name, HttpContext, linked.Token).ConfigureAwait(false);
+            return new EmptyResult();
+        }
+
+        if (!ArchivePlayback.IsMediaFile(name))
         {
             return NotFound();
         }

@@ -40,8 +40,15 @@ public sealed partial class ArchivePlayback(
         var playbackExpiry = now.AddSeconds(durationSeconds).AddMinutes(10);
         var expiry = archiveExpiry < playbackExpiry ? archiveExpiry : playbackExpiry;
         var grant = new Grant(userId, programme, expiry, directory, now + FirstRequestTimeout);
+        if (HlsArchive.IsPlaylist(source))
+        {
+            grant.Hls = new HlsPlaybackProxy(source, clients, logger);
+        }
         _grants[token] = grant;
-        grant.Work = PrepareAsync(token, grant, source, durationSeconds);
+        if (grant.Hls is null)
+        {
+            grant.Work = PrepareAsync(token, grant, source, durationSeconds);
+        }
         return token;
     }
 
@@ -159,39 +166,16 @@ public sealed partial class ArchivePlayback(
                     | UnixFileMode.UserExecute);
             }
             using var client = clients.CreateClient(CatchupHistory.HttpClientName);
-            if (HlsArchive.IsPlaylist(source))
-            {
-                var transport = Path.Combine(grant.Directory, "source.ts");
-                try
-                {
-                    var offset = await HlsArchive.DownloadAsync(client, source, grant.Programme.Start,
-                        grant.Programme.End, transport, token).ConfigureAwait(false);
-                    await using var input = File.OpenRead(transport);
-                    await EncodeAsync(grant.Directory, durationSeconds, input, token, offset).ConfigureAwait(false);
-                }
-                finally
-                {
-                    File.Delete(transport);
-                }
-            }
-            else
-            {
-                using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, token)
-                    .ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                await EncodeAsync(grant.Directory, durationSeconds, input, token).ConfigureAwait(false);
-            }
+            using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, token)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            await EncodeAsync(grant.Directory, durationSeconds, input, token).ConfigureAwait(false);
 
             prepared = File.Exists(Path.Combine(grant.Directory, "index.m3u8"));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-        }
-        catch (HlsArchiveException exception)
-        {
-            logger.LogWarning("Catch-up preparation failed for {ProgrammeId} (HLS): {Reason}",
-                grant.Programme.Id, exception.Message);
         }
         catch (Exception exception)
         {
@@ -208,7 +192,7 @@ public sealed partial class ArchivePlayback(
         }
     }
 
-    private async Task EncodeAsync(string directory, long durationSeconds, Stream input, CancellationToken token, TimeSpan offset = default)
+    private async Task EncodeAsync(string directory, long durationSeconds, Stream input, CancellationToken token)
     {
         var start = new ProcessStartInfo(encoder.EncoderPath)
         {
@@ -225,7 +209,7 @@ public sealed partial class ArchivePlayback(
         string[] arguments =
         [
             "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe",
-            "-f", "mpegts", "-i", "pipe:0", "-ss", offset.TotalSeconds.ToString(CultureInfo.InvariantCulture),
+            "-f", "mpegts", "-i", "pipe:0",
             "-t", durationSeconds.ToString(CultureInfo.InvariantCulture),
             "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
             "-pix_fmt", "yuv420p", "-threads", "2",
@@ -342,6 +326,8 @@ public sealed partial class ArchivePlayback(
         internal long IdleDeadlineTicks => Interlocked.Read(ref _idleDeadlineTicks);
 
         internal CancellationTokenSource Revoked { get; } = new();
+
+        internal HlsPlaybackProxy? Hls { get; set; }
 
         internal Task Work { get; set; } = Task.CompletedTask;
 
