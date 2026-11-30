@@ -69,7 +69,7 @@ internal static class CatchupSources
                 fingerprint = Hash(fingerprint + JsonSerializer.Serialize(guideIds));
             }
 
-            yield return new ConfiguredSource(source.Id, key, fingerprint, playlist, guide, origin, mappings, guideIds);
+            yield return new ConfiguredSource(source.Id, key, fingerprint, playlist, source.PlaylistUserAgent, guide, origin, mappings, guideIds);
         }
     }
 
@@ -88,6 +88,7 @@ internal sealed record ConfiguredSource(
     string Key,
     string Fingerprint,
     Uri Playlist,
+    string? PlaylistUserAgent,
     Uri Guide,
     Uri ArchiveOrigin,
     IReadOnlyDictionary<string, Guid> Mappings,

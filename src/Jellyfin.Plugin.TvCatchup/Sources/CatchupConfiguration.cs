@@ -15,6 +15,8 @@ public sealed class CatchupSourceConfiguration
 
     public string PlaylistUrl { get; set; } = string.Empty;
 
+    public string? PlaylistUserAgent { get; set; }
+
     public string GuideUrl { get; set; } = string.Empty;
     public string? ArchiveOrigin { get; set; }
 
