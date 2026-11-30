@@ -188,6 +188,11 @@ public sealed partial class ArchivePlayback(
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
+        catch (HlsArchiveException exception)
+        {
+            logger.LogWarning("Catch-up preparation failed for {ProgrammeId} (HLS): {Reason}",
+                grant.Programme.Id, exception.Message);
+        }
         catch (Exception exception)
         {
             // Exception details can contain the IPTV URL or provider credentials.

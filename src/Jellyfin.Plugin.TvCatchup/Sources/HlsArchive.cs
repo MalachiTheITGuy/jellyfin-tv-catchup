@@ -33,10 +33,12 @@ internal static class HlsArchive
         using var lines = new StringReader(manifest);
         if (lines.ReadLine()?.TrimStart('\uFEFF') != "#EXTM3U")
         {
-            throw new InvalidDataException("Expected an HLS playlist.");
+            throw new HlsArchiveException("The provider response is not an HLS playlist.");
         }
 
         var selected = new List<Segment>();
+        DateTimeOffset? firstSegmentStart = null;
+        DateTimeOffset? lastSegmentEnd = null;
         DateTimeOffset? position = null;
         double duration = 0;
         while (lines.ReadLine() is { } raw)
@@ -47,7 +49,7 @@ internal static class HlsArchive
                 || line.StartsWith("#EXT-X-MAP:", StringComparison.Ordinal)
                 || line.StartsWith("#EXT-X-STREAM-INF:", StringComparison.Ordinal))
             {
-                throw new InvalidDataException("Expected an unencrypted MPEG-TS media playlist.");
+                throw new HlsArchiveException("The provider playlist uses an unsupported HLS format (encryption, byte ranges, initialization segments, or variants).");
             }
 
             const string dateTag = "#EXT-X-PROGRAM-DATE-TIME:";
@@ -70,6 +72,8 @@ internal static class HlsArchive
             else if (line.Length > 0 && line[0] != '#' && position is { } segmentStart && duration is > 0 and <= 300)
             {
                 var segmentEnd = segmentStart.AddSeconds(duration);
+                firstSegmentStart ??= segmentStart;
+                lastSegmentEnd = segmentEnd;
                 position = segmentEnd;
                 duration = 0;
                 if (segmentEnd <= start || segmentStart >= end)
@@ -78,22 +82,33 @@ internal static class HlsArchive
                 }
 
                 var previousEnd = selected.Count == 0 ? start : selected[^1].End;
-                if ((segmentStart - previousEnd).TotalSeconds > 1
-                    || !Uri.TryCreate(source, line, out var address)
+                if ((segmentStart - previousEnd).TotalSeconds > 1)
+                {
+                    throw new HlsArchiveException(FormattableString.Invariant(
+                        $"HLS has a gap in the requested programme between {previousEnd:O} and {segmentStart:O}."));
+                }
+
+                if (!Uri.TryCreate(source, line, out var address)
                     || !SourceAddress.TryParse(address.AbsoluteUri, out address)
                     || !SourceAddress.SameOrigin(source, address)
                     || !address.AbsolutePath.EndsWith(".ts", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidDataException("The HLS media has a gap or an unsupported segment address.");
+                    throw new HlsArchiveException("HLS has a segment URL outside the supported origin or MPEG-TS format.");
                 }
 
                 selected.Add(new Segment(address, segmentStart, segmentEnd));
             }
         }
 
+        if (firstSegmentStart is null)
+        {
+            throw new HlsArchiveException("HLS has no segments with usable programme timestamps.");
+        }
+
         if (selected.Count == 0 || (end - selected[^1].End).TotalSeconds > 1)
         {
-            throw new InvalidDataException("The HLS playlist does not cover the requested programme.");
+            throw new HlsArchiveException(FormattableString.Invariant(
+                $"HLS covers {firstSegmentStart:O} through {lastSegmentEnd:O}, requested {start:O} through {end:O}."));
         }
 
         return selected;
@@ -101,3 +116,6 @@ internal static class HlsArchive
 
     private sealed record Segment(Uri Address, DateTimeOffset Start, DateTimeOffset End);
 }
+
+// Messages must contain only fixed text and timestamps, since they are logged.
+internal sealed class HlsArchiveException(string message) : IOException(message);
