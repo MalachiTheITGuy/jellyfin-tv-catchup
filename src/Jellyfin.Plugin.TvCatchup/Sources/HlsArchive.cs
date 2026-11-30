@@ -75,6 +75,7 @@ internal static class HlsArchive
                 firstSegmentStart ??= segmentStart;
                 lastSegmentEnd = segmentEnd;
                 position = segmentEnd;
+                var segmentDuration = duration;
                 duration = 0;
                 if (segmentEnd <= start || segmentStart >= end)
                 {
@@ -82,7 +83,9 @@ internal static class HlsArchive
                 }
 
                 var previousEnd = selected.Count == 0 ? start : selected[^1].End;
-                if ((segmentStart - previousEnd).TotalSeconds > 1)
+                // Timeshift providers can start at the first segment boundary after the requested time.
+                var allowedGap = selected.Count == 0 ? Math.Clamp(segmentDuration, 1, 10) : 1;
+                if ((segmentStart - previousEnd).TotalSeconds > allowedGap)
                 {
                     throw new HlsArchiveException(FormattableString.Invariant(
                         $"HLS has a gap in the requested programme between {previousEnd:O} and {segmentStart:O}."));
