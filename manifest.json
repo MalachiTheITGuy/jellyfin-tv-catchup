@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.0.7.0",
+        "targetAbi": "12.4.0.0",
+        "timestamp": "2026-11-30T07:55:26.738231+00:00",
+        "changelog": "Enable Web guide integration by default, including for installations with the old disabled setting.",
+        "sourceUrl": "https://github.com/cvgore/jellyfin-tv-catchup/releases/download/v1.0.7/jellyfin-iptv-catchup-1.0.7-linux-amd64.zip",
+        "checksum": "133f8cdff19ccf247774ef801e41f767"
+      },
+      {
         "version": "1.0.6.0",
         "targetAbi": "12.4.0.0",
         "changelog": "Read gzip-compressed XMLTV guides and log the location of XML parsing errors.",
