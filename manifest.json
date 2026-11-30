@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.0.9.0",
+        "targetAbi": "12.4.0.0",
+        "timestamp": "2026-11-30T08:04:53.063473+00:00",
+        "changelog": "Allow an archive to start at the first HLS segment boundary within one segment and at most ten seconds from the programme start.",
+        "sourceUrl": "https://github.com/cvgore/jellyfin-tv-catchup/releases/download/v1.0.9/jellyfin-iptv-catchup-1.0.9-linux-amd64.zip",
+        "checksum": "060030b76690154de2e2daa6f7287a91"
+      },
+      {
         "version": "1.0.8.0",
         "targetAbi": "12.4.0.0",
         "timestamp": "2026-11-30T08:00:09.731973+00:00",
