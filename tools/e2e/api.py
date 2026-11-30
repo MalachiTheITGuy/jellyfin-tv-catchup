@@ -103,8 +103,8 @@ def setup(password, fixture):
     print("Test server setup complete.")
 
 
-def completed_manifest(path):
-    manifest = request(path).decode()
+def completed_manifest(path, token):
+    manifest = request(path, token=token).decode()
     return manifest if "#EXT-X-ENDLIST" in manifest else None
 
 
@@ -164,15 +164,17 @@ def verify(password):
         for grant, item in grant_paths:
             manifest_path = grant["Url"]
             assert manifest_path == f'Catchup/Media/{grant["Token"]}/index.m3u8'
-            manifest = wait_for(lambda: completed_manifest(manifest_path), "the VOD end marker")
+            manifest = wait_for(lambda: completed_manifest(manifest_path, admin), "the VOD end marker")
             assert "://" not in manifest and "archive.ts" not in manifest
             segment = next(line for line in manifest.splitlines() if line and not line.startswith("#"))
-            decode_media(request(urljoin(manifest_path, segment)), item["Name"].split()[0].lower())
+            request(manifest_path, 401)
+            request(urljoin(manifest_path, segment), 401)
+            decode_media(request(urljoin(manifest_path, segment), token=admin), item["Name"].split()[0].lower())
             invalid_token = ("0" if grant["Token"][0] != "0" else "1") + grant["Token"][1:]
-            request(manifest_path.replace(grant["Token"], invalid_token), 404)
+            request(manifest_path.replace(grant["Token"], invalid_token), 404, token=admin)
             request(f'Catchup/Playback/{grant["Token"]}', 204, method="DELETE", token=admin)
-            request(manifest_path, 404)
-            request(urljoin(manifest_path, segment), 404)
+            request(manifest_path, 404, token=admin)
+            request(urljoin(manifest_path, segment), 404, token=admin)
     finally:
         for grant, _ in grant_paths:
             request(f'Catchup/Playback/{grant["Token"]}', 204, method="DELETE", token=admin)
@@ -191,15 +193,17 @@ def verify_permission_withdrawal(admin, viewer, viewer_info, programme_id):
     try:
         grant = request(f"Catchup/Playback/{programme_id}", body={}, token=viewer)
         manifest_path = grant["Url"]
-        manifest = wait_for(lambda: completed_manifest(manifest_path), "the viewer VOD end marker")
+        manifest = wait_for(lambda: completed_manifest(manifest_path, viewer), "the viewer VOD end marker")
         segment = next(line for line in manifest.splitlines() if line and not line.startswith("#"))
-        request(urljoin(manifest_path, segment))
+        request(urljoin(manifest_path, segment), token=viewer)
+        request(manifest_path, 404, token=admin)
+        request(urljoin(manifest_path, segment), 404, token=admin)
         # A different authorized user cannot delete the viewer's grant.
         request(f'Catchup/Playback/{grant["Token"]}', 204, method="DELETE", token=admin)
-        request(manifest_path)
+        request(manifest_path, token=viewer)
         request(policy_path, 204, body=denied, token=admin)
-        request(manifest_path, 404)
-        request(urljoin(manifest_path, segment), 404)
+        request(manifest_path, 403, token=viewer)
+        request(urljoin(manifest_path, segment), 403, token=viewer)
     finally:
         if grant is not None:
             request(policy_path, 204, body=allowed, token=admin)

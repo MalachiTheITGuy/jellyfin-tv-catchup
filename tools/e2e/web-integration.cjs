@@ -39,10 +39,23 @@ async function main() {
         await play.click();
         const manifestResponse = await mediaManifest;
         assert.equal(manifestResponse.status(), 200);
+        const authorization = await manifestResponse.request().headerValue('Authorization');
+        const jellyfinToken = /^MediaBrowser Token="([^"]+)"$/.exec(authorization || '')?.[1];
+        assert(jellyfinToken, 'hls.js must send Jellyfin Authorization');
+        assert.equal(new URL(manifestResponse.url()).search, '');
+        assert.equal((await context.request.get(manifestResponse.url())).status(), 401);
         if (playbackOnly) {
             const manifest = await manifestResponse.text();
             assert.match(manifest, /^resource-[a-f0-9]{64}\.bin$/m);
             assert.doesNotMatch(manifest, /PROGRAM-DATE-TIME/);
+            const nativeUrl = new URL(manifestResponse.url());
+            nativeUrl.searchParams.set('ApiKey', jellyfinToken);
+            const nativeResponse = await context.request.get(nativeUrl.href);
+            assert.equal(nativeResponse.status(), 200);
+            const nativeManifest = await nativeResponse.text();
+            const nativeSegment = nativeManifest.split(/\r?\n/).find(line => line.startsWith('resource-'));
+            assert(nativeSegment?.includes('?ApiKey='), 'Native HLS segments must carry Jellyfin authentication');
+            assert.equal((await context.request.get(new URL(nativeSegment, nativeUrl).href)).status(), 200);
         }
         const video = dialog.locator('video');
         await video.waitFor();
@@ -56,7 +69,7 @@ async function main() {
                 response.request().method() === 'DELETE' && response.url().includes('/Catchup/Playback/'));
             await dialog.getByRole('button', { name: 'Close', exact: true }).click();
             assert.equal((await revoked).status(), 204);
-            assert.equal((await context.request.get(manifestResponse.url())).status(), 404);
+            assert.equal((await context.request.get(manifestResponse.url(), { headers: { Authorization: authorization } })).status(), 404);
             console.log('Stock Web played and closed a prior-day HLS programme without provider timestamps.');
             return;
         }
