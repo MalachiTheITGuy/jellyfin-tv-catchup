@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Net;
+using System.Text;
 using Jellyfin.Plugin.TvCatchup.Sources;
 using MediaBrowser.Common.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -125,6 +127,26 @@ public sealed class CatchupHistoryTests : IDisposable
         Assert.Equal(expectedPrefix + "utc={utc}&lutc={now}", programme.SourceTemplate);
     }
 
+    [Theory]
+    [InlineData("/guide.xml.gz", false)]
+    [InlineData("/guide.xml", true)]
+    public async Task ImportsGzipGuide(string path, bool contentEncoded)
+    {
+        SetSource(FirstHost, "Compressed programme");
+        _clients.Responses[(FirstHost, path)] = _clients.Responses[(FirstHost, "/guide.xml")];
+        _clients.CompressedGuide = (path, contentEncoded);
+        var source = Source("first", FirstHost, FirstChannel);
+        source.GuideUrl = $"https://{FirstHost}{path}?format=xml";
+        var configuration = Configuration(source);
+        using var history = History();
+
+        await history.RefreshAsync(configuration, CancellationToken.None);
+
+        var programme = Assert.Single(history.GetProgrammes(configuration, new HashSet<Guid> { FirstChannel },
+            Midnight.AddMinutes(-5), Midnight.AddMinutes(5)));
+        Assert.Equal("Compressed programme", programme.Name);
+    }
+
     [Fact]
     public async Task WrongOriginAndAmbiguousMappingsDisablePlayback()
     {
@@ -208,16 +230,34 @@ public sealed class CatchupHistoryTests : IDisposable
     {
         public Dictionary<(string Host, string Path), string> Responses { get; } = [];
 
-        public HttpClient CreateClient(string name) => new(new Handler(Responses));
+        public (string Path, bool ContentEncoded)? CompressedGuide { get; set; }
 
-        private sealed class Handler(Dictionary<(string Host, string Path), string> responses) : HttpMessageHandler
+        public HttpClient CreateClient(string name) => new(new Handler(this));
+
+        private sealed class Handler(TestClientFactory fixture) : HttpMessageHandler
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 var uri = request.RequestUri!;
-                var response = responses.TryGetValue((uri.Host, uri.AbsolutePath), out var body)
+                var response = fixture.Responses.TryGetValue((uri.Host, uri.AbsolutePath), out var body)
                     ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
                     : new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (fixture.CompressedGuide is { } guide && uri.AbsolutePath == guide.Path && body is not null)
+                {
+                    using var bytes = new MemoryStream();
+                    using (var gzip = new GZipStream(bytes, CompressionMode.Compress, leaveOpen: true))
+                    {
+                        gzip.Write(Encoding.UTF8.GetBytes(body));
+                    }
+
+                    response.Content.Dispose();
+                    response.Content = new ByteArrayContent(bytes.ToArray());
+                    if (guide.ContentEncoded)
+                    {
+                        response.Content.Headers.ContentEncoding.Add("gzip");
+                    }
+                }
+
                 return Task.FromResult(response);
             }
         }
