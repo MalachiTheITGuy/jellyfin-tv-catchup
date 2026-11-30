@@ -101,6 +101,30 @@ public sealed class CatchupHistoryTests : IDisposable
         Assert.Equal("Updated second programme", history.GetProgramme(configuration, original[1].Id)?.Name);
     }
 
+    [Theory]
+    [InlineData("https://second.example/live.m3u8?quality=hd", "https://second.example/live.m3u8?quality=hd&")]
+    [InlineData("/ch854/mono.m3u8", "https://first.example/ch854/mono.m3u8?")]
+    public async Task TimeshiftUsesChannelUrlForArchive(string streamUrl, string expectedPrefix)
+    {
+        SetSource(FirstHost, "Archived programme");
+        _clients.Responses[(FirstHost, "/playlist.m3u")] = $$"""
+            #EXTM3U
+            #EXTINF:0 tvg-id="shared" timeshift="7", Shared
+            #EXTGRP:1. Poland
+            {{streamUrl}}
+            """;
+        var source = Source("first", FirstHost, FirstChannel);
+        source.ArchiveOrigin = "https://archive.example";
+        var configuration = Configuration(source);
+        using var history = History();
+
+        await history.RefreshAsync(configuration, CancellationToken.None);
+
+        var programme = Assert.Single(history.GetProgrammes(configuration, new HashSet<Guid> { FirstChannel },
+            Midnight.AddMinutes(-5), Midnight.AddMinutes(5)));
+        Assert.Equal(expectedPrefix + "utc={utc}&lutc={now}", programme.SourceTemplate);
+    }
+
     [Fact]
     public async Task WrongOriginAndAmbiguousMappingsDisablePlayback()
     {
