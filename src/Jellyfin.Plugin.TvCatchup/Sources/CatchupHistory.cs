@@ -116,7 +116,13 @@ public sealed class CatchupHistory(
         SourceSnapshot previous,
         CancellationToken cancellationToken)
     {
-        using var playlistResponse = await client.GetAsync(source.Playlist, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, source.Playlist);
+        if (!string.IsNullOrWhiteSpace(source.PlaylistUserAgent))
+        {
+            request.Headers.UserAgent.TryParseAdd(source.PlaylistUserAgent);
+        }
+
+        using var playlistResponse = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         EnsureFullResponse(playlistResponse);
         await playlistResponse.Content.LoadIntoBufferAsync(MaxPlaylistBytes, cancellationToken);
         var playlist = CatchupPlaylist.Read(await playlistResponse.Content.ReadAsStringAsync(cancellationToken), source.Playlist, source.ArchiveOrigin);
