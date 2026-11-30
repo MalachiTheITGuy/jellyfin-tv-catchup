@@ -72,6 +72,29 @@ internal static partial class CatchupPlaylist
             return;
         }
 
+        if (!attributes.ContainsKey("catchup") && attributes.TryGetValue("timeshift", out var shift))
+        {
+            if (!int.TryParse(shift, NumberStyles.None, CultureInfo.InvariantCulture, out var shiftDays)
+                || shiftDays is <= 0 or > 365)
+            {
+                skipped?.Invoke("invalid-timeshift-days");
+                return;
+            }
+
+            if (!Uri.TryCreate(archiveOrigin, streamUrl, out var stream)
+                || !SourceAddress.TryParse(stream.AbsoluteUri, out stream)
+                || !SourceAddress.SameOrigin(stream, archiveOrigin)
+                || !stream.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+            {
+                skipped?.Invoke("unsupported-timeshift-stream");
+                return;
+            }
+
+            var separator = stream.Query.Length == 0 ? "?" : "&";
+            channels.Add(id, new PlaylistChannel(stream.AbsoluteUri + separator + "utc={utc}&lutc={now}", shiftDays, streamUrl));
+            return;
+        }
+
         if (!attributes.TryGetValue("catchup", out var mode))
         {
             skipped?.Invoke(attributes.ContainsKey("timeshift") || attributes.ContainsKey("tvg-rec") || attributes.ContainsKey("catchup-source")

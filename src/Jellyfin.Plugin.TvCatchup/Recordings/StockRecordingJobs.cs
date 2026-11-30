@@ -1,4 +1,5 @@
 #if !NATIVE_DVR
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -243,6 +244,60 @@ public sealed class StockRecordingJobs(
     private async Task TransferAsync(StockJob job, Uri source, string media, CancellationToken token)
     {
         using var client = clients.CreateClient(CatchupHistory.HttpClientName);
+        if (HlsArchive.IsPlaylist(source))
+        {
+            var transport = media + ".source";
+            try
+            {
+                var offset = await HlsArchive.DownloadAsync(client, source, job.Start, job.End, transport, token)
+                    .ConfigureAwait(false);
+                var start = new ProcessStartInfo(encoder.EncoderPath)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardError = true
+                };
+                string[] arguments =
+                [
+                    "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", transport,
+                    "-ss", offset.TotalSeconds.ToString(CultureInfo.InvariantCulture),
+                    "-t", (job.End - job.Start).TotalSeconds.ToString(CultureInfo.InvariantCulture),
+                    "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
+                    "-threads", "2", "-c:a", "aac", "-f", "mpegts", media
+                ];
+                foreach (var argument in arguments)
+                {
+                    start.ArgumentList.Add(argument);
+                }
+
+                using var process = Process.Start(start) ?? throw new IOException("Cannot start FFmpeg.");
+                var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+                try
+                {
+                    await process.WaitForExitAsync(token).ConfigureAwait(false);
+                    if (process.ExitCode != 0)
+                    {
+                        throw new IOException("Cannot trim the archive recording.");
+                    }
+                }
+                finally
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    await drain.ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                File.Delete(transport);
+            }
+
+            return;
+        }
+
         using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
