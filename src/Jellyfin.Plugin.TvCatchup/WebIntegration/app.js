@@ -286,8 +286,27 @@ function attachActions(dialog, programme, client) {
         }
     });
 
+    function playbackFailed() {
+        hls?.destroy();
+        hls = undefined;
+        if (grant) {
+            release(grant);
+            grant = undefined;
+        }
+
+        status.textContent = labels.failed;
+        play.disabled = false;
+    }
+
+    player.addEventListener('error', () => {
+        if (grant && !hls) {
+            playbackFailed();
+        }
+    });
+
     play.addEventListener('click', async () => {
         play.disabled = true;
+        status.textContent = "";
         try {
             const result = await apiSend(client, `Catchup/Playback/${encodeURIComponent(programme.Id)}`, 'POST');
             if (!/^[a-f0-9]{64}$/i.test(result.Token) || result.Url !== `Catchup/Media/${result.Token}/index.m3u8`) {
@@ -308,6 +327,11 @@ function attachActions(dialog, programme, client) {
 
             if (Hls?.isSupported()) {
                 hls = new Hls({ startPosition: 0 });
+                hls.on(Hls.Events.ERROR, (_, error) => {
+                    if (error.fatal && !cleaned) {
+                        playbackFailed();
+                    }
+                });
                 hls.attachMedia(player);
                 hls.loadSource(url);
             } else if (player.canPlayType('application/vnd.apple.mpegurl')) {
@@ -320,13 +344,7 @@ function attachActions(dialog, programme, client) {
             player.hidden = false;
             await player.play().catch(() => {});
         } catch {
-            if (grant) {
-                release(grant);
-                grant = undefined;
-            }
-
-            status.textContent = labels.failed;
-            play.disabled = false;
+            playbackFailed();
         }
     });
 }

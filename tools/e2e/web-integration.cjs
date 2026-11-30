@@ -4,6 +4,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
 const base = (process.env.JELLYFIN_URL || 'http://127.0.0.1:18114').replace(/\/+$/, '');
 const username = process.env.JELLYFIN_VIEWER || 'catchup-viewer';
 const password = process.env.JELLYFIN_TEST_PASSWORD;
+const playbackOnly = process.env.CATCHUP_PLAYBACK_ONLY === '1';
 
 async function main() {
     assert(password, 'Set JELLYFIN_TEST_PASSWORD');
@@ -33,7 +34,16 @@ async function main() {
         const dialog = page.locator('.recordingDialog.tvArchiveActions:visible').last();
         await dialog.waitFor();
         const play = dialog.getByRole('button', { name: 'Play from archive' });
+        const mediaManifest = page.waitForResponse(response =>
+            /\/Catchup\/Media\/[a-f0-9]{64}\/index\.m3u8$/.test(response.url()));
         await play.click();
+        const manifestResponse = await mediaManifest;
+        assert.equal(manifestResponse.status(), 200);
+        if (playbackOnly) {
+            const manifest = await manifestResponse.text();
+            assert.match(manifest, /^resource-[a-f0-9]{64}\.bin$/m);
+            assert.doesNotMatch(manifest, /PROGRAM-DATE-TIME/);
+        }
         const video = dialog.locator('video');
         await video.waitFor();
         await video.evaluate(element => element.play().catch(() => {}));
@@ -41,6 +51,15 @@ async function main() {
             const video = document.querySelector('.tvArchiveActions video');
             return video && video.readyState >= 2 && video.currentTime > 0.1;
         });
+        if (playbackOnly) {
+            const revoked = page.waitForResponse(response =>
+                response.request().method() === 'DELETE' && response.url().includes('/Catchup/Playback/'));
+            await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+            assert.equal((await revoked).status(), 204);
+            assert.equal((await context.request.get(manifestResponse.url())).status(), 404);
+            console.log('Stock Web played and closed a prior-day HLS programme without provider timestamps.');
+            return;
+        }
         await dialog.getByRole('button', { name: 'Record from archive' }).click();
         await dialog.getByText('Saved to Recordings', { exact: true }).waitFor();
         console.log('Stock Web date tabs opened, played, and recorded a prior-day programme.');

@@ -102,3 +102,5 @@ node tools/e2e/web-integration.cjs
 The test selects yesterday from the standard date bar, opens a programme, plays the archive, and starts a recording from the injected controls.
 
 For the HLS timeshift profile, start the IPTV fixture with `--timeshift`. Run the same guide integration test against that fixture. The fixture serves archive media with `utc` and `lutc`.
+
+To test playback without programme timestamps, also pass `--omit-archive-timestamps` to the fixture and run the browser test with `CATCHUP_PLAYBACK_ONLY=1`. The test checks that Jellyfin serves a proxied playlist without `PROGRAM-DATE-TIME` and that the video plays.

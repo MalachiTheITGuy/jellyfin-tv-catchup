@@ -1,6 +1,6 @@
 # Jellyfin IPTV catch-up
 
-Play a completed IPTV programme from the Live TV guide in Jellyfin Web 12.4. The plugin imports historical XMLTV entries, then sends the provider's archived MPEG-TS media to the browser as HLS. The Web patch adds the programme action to the guide.
+Play a completed IPTV programme from the Live TV guide in Jellyfin Web 12.4. The plugin imports historical XMLTV entries and plays the provider's archive in the browser. The Web patch adds the programme action to the guide.
 
 For catch-up DVR, see the [native server patch instructions](server/README.md).
 
@@ -50,7 +50,7 @@ Use manual sources for an ambiguous XMLTV assignment or an archive on a differen
 The plugin supports two M3U archive profiles.
 
 - `catchup="default"` with `catchup-days` and a full `catchup-source` URL with `{utc}` and `{duration}`. Use `ArchiveOrigin` for a separate archive host.
-- `timeshift="N"` on an HLS channel, including channels hosted separately from the M3U playlist. The plugin requests the channel with Unix `utc` and `lutc` query parameters. It checks the dates in the returned HLS media playlist and accepts unencrypted MPEG-TS segments on the HLS channel origin. Use the standard plugin build for recording this profile.
+- `timeshift="N"` on an HLS channel, including channels hosted separately from the M3U playlist. The plugin requests the channel with Unix `utc` and `lutc` query parameters. For playback, Jellyfin proxies the provider playlist and resources on the channel origin. The player starts at the first available segment. Recording with the standard plugin build uses HLS timestamps to select the programme and requires unencrypted MPEG-TS.
 
 Set the file permissions so that only the Jellyfin service account and administrators can read provider credentials.
 
