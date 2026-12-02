@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.1.0.0",
+        "targetAbi": "12.4.0.0",
+        "timestamp": "2026-12-02T20:20:21.680744+00:00",
+        "changelog": "Automatic catch-up mirroring: completed catch-up programmes appear in Recordings as .strm entries streaming from the provider archive; explicit recordings download and retain permanently.",
+        "sourceUrl": "https://github.com/MalachiTheITGuy/jellyfin-tv-catchup/releases/download/v1.1.0/jellyfin-iptv-catchup-1.1.0.zip",
+        "checksum": "ac18be55b49a7cca080683405d044ea6"
+      },
+      {
         "version": "1.0.12.0",
         "targetAbi": "12.4.0.0",
         "timestamp": "2026-11-30T08:24:17.139464+00:00",
