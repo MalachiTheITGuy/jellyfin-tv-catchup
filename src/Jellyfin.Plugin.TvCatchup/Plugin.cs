@@ -41,6 +41,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<CatchupHistory>();
         serviceCollection.AddSingleton<LiveTvSourceDiscovery>();
         serviceCollection.AddSingleton<ArchivePlayback>();
+        serviceCollection.AddSingleton<CatchupMirrorService>();
 #if NATIVE_DVR
         serviceCollection.AddSingleton<IArchiveRecordingProvider, CatchupRecordingProvider>();
 #else
@@ -48,6 +49,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService(services => services.GetRequiredService<StockRecordingJobs>());
 #endif
         serviceCollection.AddHostedService(services => services.GetRequiredService<ArchivePlayback>());
+        serviceCollection.AddHostedService(services => services.GetRequiredService<CatchupMirrorService>());
         serviceCollection.AddHttpClient(CatchupHistory.HttpClientName)
             .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });

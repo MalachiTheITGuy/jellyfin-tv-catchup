@@ -94,3 +94,12 @@ Restart Jellyfin and reload Web. The plugin adds its script when the server send
 Open **Live TV → Guide** and select an earlier day from the standard date bar. A programme that still has a native Jellyfin ID opens the existing details dialog. A programme from the archive alone opens a matching dialog. The actions use the current Jellyfin Web session. Use this integration with the stock Web client.
 
 The integration uses the guide controls in Web 12.4. After a Web upgrade, check the date selection and the programme actions before enabling it again.
+
+## Automatic catch-up mirroring to the DVR
+
+Every completed programme on a mapped catch-up channel appears under **Live TV → Recordings** without recording it first. Once a minute the plugin writes a `.strm` entry for each programme that is still inside its channel's catch-up window. The entry stores the provider's archive URL as a single line, so Jellyfin streams the programme straight from the channel's own timeshift stream. Nothing is downloaded: the DVR folder stays small, and every client that can open recordings — including Android TV — plays the entry through the normal recording list.
+
+- The mirror follows the same boundaries as guide playback: completed programmes only, at most six hours long, only channels with a catch-up mapping and a visible Live TV channel. An entry disappears automatically once its programme falls out of the channel's catch-up window, because the provider no longer serves that stream.
+- To keep a programme longer than the channel's window, record it from the guide. The full programme downloads as a normal MPEG-TS recording into the same `Archive …` folder and permanently replaces the `.strm` entry; retained recordings are never removed by the mirror.
+- Editing a source URL in the configuration rewrites the affected entries on the next sweep, so no manual cleanup is needed after a config fix.
+- The mirror runs in both the stock and native-DVR builds and requires no Web changes. Set `<AutoMirror>false</AutoMirror>` inside `CatchupConfiguration` in `Jellyfin.Plugin.TvCatchup.xml` to turn it off; it is enabled by default, including when upgrading from an older configuration.
