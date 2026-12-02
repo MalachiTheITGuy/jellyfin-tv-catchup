@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Xml.Linq;
 using Jellyfin.Plugin.TvCatchup.Sources;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
@@ -47,12 +46,7 @@ public sealed class StockRecordingJobs(
                 return existing;
             }
 
-            var options = configuration.GetConfiguration<LiveTvOptions>("livetv");
-            var root = string.IsNullOrWhiteSpace(options.RecordingPath)
-                ? Path.Combine(configuration.CommonApplicationPaths.DataPath, "livetv", "recordings")
-                : options.RecordingPath;
-            var time = programme.Start.ToString("yyyy-MM-dd HH-mm-ss 'UTC'", CultureInfo.InvariantCulture);
-            var path = Path.Combine(root, $"Archive {time} {programme.Id:N}");
+            var path = ArchivePaths.GetFolder(ArchivePaths.GetRoot(configuration), programme);
             var job = new StockJob(programme.Id, programme.ChannelId, programme.Name, programme.Overview, channelName,
                 programme.Start, programme.End, path, "New", 0);
             Save(job);
@@ -179,20 +173,30 @@ public sealed class StockRecordingJobs(
 
                 if (configuration.GetConfiguration<LiveTvOptions>("livetv").SaveRecordingNFO)
                 {
-                    var metadata = new XDocument(new XElement("movie",
-                        new XElement("title", job.Name),
-                        new XElement("studio", job.ChannelName),
-                        new XElement("premiered", job.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-                        new XElement("plot", job.Overview),
-                        new XElement("lockdata", "true")));
-                    await using var nfo = File.Create(Path.ChangeExtension(media, ".nfo"));
-                    await metadata.SaveAsync(nfo, SaveOptions.None, token).ConfigureAwait(false);
+                    await RecordingMetadata.WriteNfoAsync(media, job.Name, job.ChannelName, job.Start, job.Overview, token)
+                        .ConfigureAwait(false);
                 }
 
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
-                    Directory.Move(staging, job.Destination);
+                    if (Directory.Exists(job.Destination))
+                    {
+                        // The automatic mirror may already hold this folder with a .strm entry;
+                        // the retained full download replaces it.
+                        var mirrored = Path.Combine(job.Destination, "Recording.strm");
+                        File.Delete(mirrored);
+                        File.Delete(Path.ChangeExtension(mirrored, ".nfo"));
+                        foreach (var entry in Directory.EnumerateFileSystemEntries(staging))
+                        {
+                            File.Move(entry, Path.Combine(job.Destination, Path.GetFileName(entry)), overwrite: true);
+                        }
+                    }
+                    else
+                    {
+                        Directory.Move(staging, job.Destination);
+                    }
+
                     Save(job with { State = "Completed", Progress = 100 });
                 }
             }

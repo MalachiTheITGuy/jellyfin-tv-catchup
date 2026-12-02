@@ -6,6 +6,12 @@ public sealed class CatchupConfiguration : BasePluginConfiguration
 {
     public bool DisableWebIntegration { get; set; }
 
+    /// <summary>
+    /// Mirror every completed catch-up programme into the DVR recordings folder as a .strm entry
+    /// pointing at the provider archive. Enabled by default.
+    /// </summary>
+    public bool AutoMirror { get; set; } = true;
+
     public CatchupSourceConfiguration[] Sources { get; set; } = [];
 }
 
