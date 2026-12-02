@@ -5,3 +5,16 @@
 .tvArchiveDialog { width: min(90vw, 50rem); max-height: 90vh; padding: 1.5rem; color: #fff; background: #181818; border: 0; }
 .tvArchiveDialog::backdrop { background: #000c; }
 .tvArchiveButton { padding: .55em 1em; }
+.tvArchiveHubControls { display: flex; flex-wrap: wrap; gap: .8em; margin: .4em 0 1em; }
+.tvArchiveHubSearch, .tvArchiveHubChannels { padding: .5em .6em; border-radius: .25em; border: 1px solid #88888866; background: transparent; color: inherit; font-size: .95em; }
+.tvArchiveHubSearch { flex: 1 1 14em; max-width: 24em; }
+.tvArchiveHubChannels { flex: 0 1 16em; max-width: 20em; }
+.tvArchiveHubList { display: flex; flex-direction: column; }
+.tvArchiveHubItem { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em 1em; width: 100%; padding: .55em .4em; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #88888833; color: inherit; cursor: pointer; font-size: .95em; }
+.tvArchiveHubItem:hover, .tvArchiveHubItem:focus-visible { background: #88888822; }
+.tvArchiveHubTime { flex: 0 0 auto; opacity: .75; min-width: 11em; }
+.tvArchiveHubChannel { flex: 0 0 auto; min-width: 8em; }
+.tvArchiveHubName { flex: 1 1 12em; font-weight: 600; }
+.tvArchiveHubStatus { flex: 0 0 auto; font-size: .85em; opacity: .8; }
+.tvArchiveHubMore { margin: .8em 0 1.2em; }
+.tvArchiveHubEmpty { opacity: .75; margin: .6em 0 1.2em; }

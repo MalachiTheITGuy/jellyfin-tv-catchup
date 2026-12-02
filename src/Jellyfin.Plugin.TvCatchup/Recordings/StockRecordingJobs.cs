@@ -30,12 +30,14 @@ public sealed class StockRecordingJobs(
     IRecordingsManager recordings,
     ILibraryManager library,
     ILibraryMonitor monitor,
-    ILogger<StockRecordingJobs> logger) : BackgroundService
+    ILogger<StockRecordingJobs> logger) : BackgroundService, IProgrammeRecordingState
 {
     private readonly Lock _gate = new();
     private CancellationTokenSource? _activeCancellation;
     private Guid? _activeId;
     private string JobsPath => Path.Combine(configuration.CommonApplicationPaths.DataPath, "iptv-catchup", "recordings");
+
+    public string? GetState(Guid programmeId) => Find(programmeId)?.State;
 
     public StockJob Start(CatchupProgramme programme, string channelName)
     {

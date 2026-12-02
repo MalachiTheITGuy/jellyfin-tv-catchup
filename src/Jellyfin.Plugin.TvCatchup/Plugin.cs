@@ -43,8 +43,10 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ArchivePlayback>();
 #if NATIVE_DVR
         serviceCollection.AddSingleton<IArchiveRecordingProvider, CatchupRecordingProvider>();
+        serviceCollection.AddSingleton<IProgrammeRecordingState, CatchupRecordingState>();
 #else
         serviceCollection.AddSingleton<StockRecordingJobs>();
+        serviceCollection.AddSingleton<IProgrammeRecordingState>(services => services.GetRequiredService<StockRecordingJobs>());
         serviceCollection.AddHostedService(services => services.GetRequiredService<StockRecordingJobs>());
 #endif
         serviceCollection.AddHostedService(services => services.GetRequiredService<ArchivePlayback>());

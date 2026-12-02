@@ -5,11 +5,13 @@ const locale = () => document.documentElement.lang || navigator.language;
 const labelsForPage = () => locale().toLowerCase().startsWith('pl') ? {
     play: 'Odtwórz z archiwum', record: 'Nagraj z archiwum',
     cancel: 'Anuluj nagranie', close: 'Zamknij', saved: 'Zapisano w nagraniach',
-    queued: 'Nagranie w kolejce', cancelled: 'Nagranie anulowane', progress: value => `Nagrywanie: ${value}%`, failed: 'Operacja nie powiodła się'
+    queued: 'Nagranie w kolejce', cancelled: 'Nagranie anulowane', progress: value => `Nagrywanie: ${value}%`, failed: 'Operacja nie powiodła się',
+    hub: 'Catch-up', allChannels: 'Wszystkie kanały', search: 'Szukaj programów', loadMore: 'Pokaż więcej', empty: 'Brak ukończonych programów'
 } : {
     play: 'Play from archive', record: 'Record from archive',
     cancel: 'Cancel recording', close: 'Close', saved: 'Saved to Recordings',
-    queued: 'Recording queued', cancelled: 'Recording cancelled', progress: value => `Recording ${value}%`, failed: 'The operation failed'
+    queued: 'Recording queued', cancelled: 'Recording cancelled', progress: value => `Recording ${value}%`, failed: 'The operation failed',
+    hub: 'Catch-up', allChannels: 'All channels', search: 'Search programs', loadMore: 'Load more', empty: 'No completed programs'
 };
 
 const css = document.createElement('link');
@@ -374,6 +376,167 @@ function showArchiveDialog(programme, client) {
     dialog.showModal();
 }
 
+const hubSections = new WeakMap();
+
+function hubStatus(labels, state) {
+    return {
+        Completed: labels.saved, New: labels.queued, InProgress: labels.queued,
+        Cancelled: labels.cancelled, Error: labels.failed
+    }[state] ?? '';
+}
+
+function renderHub(section) {
+    const state = hubSections.get(section);
+    if (!state) {
+        return;
+    }
+
+    const labels = labelsForPage();
+    const format = new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const rows = state.items.map(programme => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'itemAction tvArchiveHubItem';
+        row.dataset.id = normalize(programme.Id);
+        const time = document.createElement('span');
+        time.className = 'tvArchiveHubTime';
+        time.textContent = format.format(new Date(programme.StartDate));
+        const channel = document.createElement('span');
+        channel.className = 'tvArchiveHubChannel';
+        channel.textContent = programme.ChannelName ?? '';
+        const name = document.createElement('span');
+        name.className = 'tvArchiveHubName';
+        name.textContent = programme.Name;
+        row.append(time, channel, name);
+        const status = programme.RecordingState ? hubStatus(labels, programme.RecordingState) : '';
+        if (status) {
+            const badge = document.createElement('span');
+            badge.className = 'tvArchiveHubStatus';
+            badge.textContent = status;
+            row.append(badge);
+        }
+
+        return row;
+    });
+    section.querySelector('.tvArchiveHubList').replaceChildren(...rows);
+    section.querySelector('.tvArchiveHubEmpty').hidden = state.total !== 0;
+    section.querySelector('.tvArchiveHubMore').hidden = state.items.length >= state.total;
+
+    const select = section.querySelector('.tvArchiveHubChannels');
+    const selected = state.channel;
+    const options = [...new Map(state.items.map(item => [normalize(item.ChannelId), item])).values()];
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = labels.allChannels;
+    select.replaceChildren(all, ...options.map(item => {
+        const option = document.createElement('option');
+        option.value = item.ChannelId;
+        option.textContent = item.ChannelName ?? '';
+        return option;
+    }));
+    select.value = selected;
+    if (select.value !== selected) {
+        state.channel = '';
+    }
+}
+
+async function loadHub(section, reset) {
+    const state = hubSections.get(section);
+    if (!state) {
+        return;
+    }
+
+    const params = { limit: 200, offset: reset ? 0 : state.items.length };
+    if (state.search) {
+        params.search = state.search;
+    }
+
+    if (state.channel) {
+        params.channelIds = state.channel;
+    }
+
+    try {
+        const page = await apiGet(state.client, 'Catchup/Hub', params);
+        if (hubSections.get(section) !== state) {
+            return;
+        }
+
+        state.items = reset ? page.Items : state.items.concat(page.Items);
+        state.total = page.TotalCount ?? state.items.length;
+        renderHub(section);
+    } catch {
+        // The hub stays empty when the endpoint is unavailable.
+    }
+}
+
+function installHub(client) {
+    const tab = document.querySelector('#recordingsTab');
+    if (!tab || tab.querySelector('#tvArchiveHub')) {
+        return;
+    }
+
+    const labels = labelsForPage();
+    const section = document.createElement('div');
+    section.id = 'tvArchiveHub';
+    section.className = 'verticalSection';
+    const header = document.createElement('div');
+    header.className = 'sectionTitleContainer sectionTitleContainer-cards padded-left';
+    const title = document.createElement('h2');
+    title.className = 'sectionTitle sectionTitle-cards';
+    title.textContent = labels.hub;
+    header.append(title);
+    const controls = document.createElement('div');
+    controls.className = 'tvArchiveHubControls padded-left padded-right';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'tvArchiveHubSearch';
+    search.placeholder = labels.search;
+    search.setAttribute('aria-label', labels.search);
+    const channels = document.createElement('select');
+    channels.className = 'tvArchiveHubChannels';
+    channels.setAttribute('aria-label', labels.allChannels);
+    controls.append(search, channels);
+    const list = document.createElement('div');
+    list.className = 'tvArchiveHubList padded-left padded-right';
+    const empty = document.createElement('p');
+    empty.className = 'tvArchiveHubEmpty padded-left';
+    empty.textContent = labels.empty;
+    empty.hidden = true;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'raised emby-button tvArchiveHubMore padded-left';
+    more.textContent = labels.loadMore;
+    more.hidden = true;
+    section.append(header, controls, list, empty, more);
+    tab.prepend(section);
+
+    const state = { client, items: [], total: 0, search: '', channel: '' };
+    hubSections.set(section, state);
+    let searchTimer;
+    search.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+            state.search = search.value.trim();
+            loadHub(section, true);
+        }, 300);
+    });
+    channels.addEventListener('change', () => {
+        state.channel = channels.value;
+        loadHub(section, true);
+    });
+    more.addEventListener('click', () => {
+        loadHub(section, false);
+    });
+    list.addEventListener('click', event => {
+        const row = event.target.closest?.('.tvArchiveHubItem');
+        const programme = row && state.items.find(item => normalize(item.Id) === row.dataset.id);
+        if (programme) {
+            showArchiveDialog(programme, state.client);
+        }
+    });
+    loadHub(section, true);
+}
+
 let pending;
 document.addEventListener('click', event => {
     const cell = event.target.closest?.('.programCell[data-id]');
@@ -409,6 +572,10 @@ function refresh() {
     if (tabs && client) {
         install(client);
         addArchiveTabs(tabs, client);
+    }
+
+    if (client && location.hash.startsWith('#/livetv')) {
+        installHub(client);
     }
 
     if (pending) {

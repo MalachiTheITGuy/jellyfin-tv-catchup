@@ -94,3 +94,11 @@ Restart Jellyfin and reload Web. The plugin adds its script when the server send
 Open **Live TV → Guide** and select an earlier day from the standard date bar. A programme that still has a native Jellyfin ID opens the existing details dialog. A programme from the archive alone opens a matching dialog. The actions use the current Jellyfin Web session. Use this integration with the stock Web client.
 
 The integration uses the guide controls in Web 12.4. After a Web upgrade, check the date selection and the programme actions before enabling it again.
+
+## Catch-up hub in Live TV Recordings
+
+The stock Web integration also adds a **Catch-up** section to **Live TV → Recordings** (the DVR tab). It lists every completed programme from all catch-up-capable IPTV channels the account can see, newest first, with the channel name and the current recording state. Use the search box and the channel menu to narrow the list, **Load more** for older programmes, and select a row to open the same play/record dialog as the guide.
+
+The list comes from `GET /Catchup/Hub`. Optional query parameters are `channelIds`, `start`, `end`, `search`, `offset`, and `limit` (page size 200, maximum 500). The endpoint requires the Live TV access permission and returns only channels visible to the requesting user.
+
+The hub needs no server patch and no Web patch: with the standard plugin build, recordings made from the hub land in the normal recording folder and appear in the standard Recordings library on every Jellyfin client, including Android TV.

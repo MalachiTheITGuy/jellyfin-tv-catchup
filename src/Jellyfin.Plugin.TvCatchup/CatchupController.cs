@@ -3,6 +3,7 @@ using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.TvCatchup.Playback;
+using Jellyfin.Plugin.TvCatchup.Recordings;
 using Jellyfin.Plugin.TvCatchup.Sources;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Extensions;
@@ -27,7 +28,8 @@ public sealed class CatchupController(
     ArchivePlayback playback,
     IUserManager users,
     ILibraryManager library,
-    INetworkManager network) : ControllerBase
+    INetworkManager network,
+    IProgrammeRecordingState recordingState) : ControllerBase
 {
     private const long MaxDurationSeconds = 6 * 60 * 60;
     private static readonly CatchupConfiguration EmptyConfiguration = new();
@@ -88,6 +90,64 @@ public sealed class CatchupController(
                 programme.Start, programme.End, CanPlayArchive(user),
                 CanRecordArchive(user))).ToArray();
         return new GuideResult(items, history.GetWindowStart(configuration, ids));
+    }
+
+    [HttpGet("Hub")]
+    public ActionResult<HubPage> GetHub(string? channelIds, DateTimeOffset? start, DateTimeOffset? end,
+        string? search, int offset = 0, int limit = CatchupHub.DefaultLimit)
+    {
+        if (offset < 0 || limit is < 1 or > CatchupHub.MaxLimit
+            || (start is not null && end is not null && end <= start))
+        {
+            return BadRequest();
+        }
+
+        HashSet<Guid>? requested = null;
+        if (channelIds is not null)
+        {
+            if (!TryParseChannels(channelIds, out var parsed))
+            {
+                return BadRequest();
+            }
+
+            requested = parsed;
+        }
+
+        var user = users.GetUserById(UserId);
+        if (user is null)
+        {
+            return Forbid();
+        }
+
+        if (!CanPlayArchive(user) && !CanRecordArchive(user))
+        {
+            return new HubPage([], 0);
+        }
+
+        IEnumerable<Guid> mapped = history.GetEffectiveConfiguration(Configuration).Sources
+            .SelectMany(source => source.ChannelMappings)
+            .Select(mapping => mapping.ChannelId)
+            .Distinct();
+        if (requested is not null)
+        {
+            mapped = mapped.Where(requested.Contains);
+        }
+
+        var names = new Dictionary<Guid, string>();
+        foreach (var id in mapped)
+        {
+            if (library.GetItemById<LiveTvChannel>(id, user) is { } channel)
+            {
+                names[id] = channel.Name;
+            }
+        }
+
+        var programmes = history.GetProgrammes(Configuration, names.Keys.ToHashSet(),
+            DateTimeOffset.MinValue, DateTimeOffset.MaxValue)
+            .Where(HasSupportedDuration)
+            .ToArray();
+        return CatchupHub.Select(programmes, id => names[id], recordingState.GetState,
+            start, end, search, offset, limit, CanPlayArchive(user), CanRecordArchive(user));
     }
 
     [HttpPost("Playback/{id:guid}")]
