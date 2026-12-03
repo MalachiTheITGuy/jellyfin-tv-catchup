@@ -14,10 +14,7 @@ public sealed class ConfigurationPageTests
     [Fact]
     public void SettingsPageIsTheHtmlFormForThisPlugin()
     {
-        using var stream = typeof(Plugin).Assembly.GetManifestResourceStream(Plugin.ConfigurationPageResource);
-        Assert.NotNull(stream);
-        using var reader = new StreamReader(stream!, System.Text.Encoding.UTF8);
-        var html = reader.ReadToEnd();
+        var html = ReadPage();
 
         Assert.StartsWith("<!DOCTYPE html>", html);
         Assert.Contains("tvCatchupConfigurationPage", html);
@@ -25,5 +22,49 @@ public sealed class ConfigurationPageTests
         Assert.Contains("Catchup/DetectSources", html);
         Assert.Contains("getPluginConfiguration", html);
         Assert.Contains("updatePluginConfiguration", html);
+    }
+
+    [Fact]
+    public void SettingsPageScriptLivesInsideThePageDiv()
+    {
+        // jellyfin-web's viewContainer.parseHtml() keeps only div[data-role="page"]
+        // (wrapper.querySelector) and executes scripts exclusively through jQuery's
+        // appendTo on that element. A <script> outside the page div is discarded:
+        // nothing binds, Save falls back to a native form submit that reloads the
+        // page and loses every change, and Auto-detect does nothing at all.
+        var html = ReadPage();
+
+        var pageIdx = html.IndexOf("data-role=\"page\"", StringComparison.Ordinal);
+        Assert.True(pageIdx >= 0, "the data-role=page element is missing");
+
+        var scriptIdx = html.IndexOf("<script", StringComparison.Ordinal);
+        Assert.True(scriptIdx > pageIdx, "the settings script must come after the page div opens");
+
+        // Net <div>/</div> depth from the page div's attribute to the script tag:
+        // 0 or more means the script is still inside the page div, -1 means the
+        // page div was closed first (the original bug).
+        var depth = 0;
+        for (var i = pageIdx; i < scriptIdx; i++)
+        {
+            if (html.AsSpan(i).StartsWith("<div", StringComparison.Ordinal))
+            {
+                depth++;
+            }
+            else if (html.AsSpan(i).StartsWith("</div>", StringComparison.Ordinal))
+            {
+                depth--;
+            }
+        }
+
+        Assert.True(depth >= 0, "the settings script must sit inside the data-role=page div");
+        Assert.Contains("</script>", html[scriptIdx..], StringComparison.Ordinal);
+    }
+
+    private static string ReadPage()
+    {
+        using var stream = typeof(Plugin).Assembly.GetManifestResourceStream(Plugin.ConfigurationPageResource);
+        Assert.NotNull(stream);
+        using var reader = new StreamReader(stream!, System.Text.Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 }
