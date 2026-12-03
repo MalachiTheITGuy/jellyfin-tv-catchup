@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.2.1.0",
+        "changelog": "Fix dead settings page: script outside the page div (1.2.1) (#4)",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/MalachiTheITGuy/jellyfin-tv-catchup/releases/download/v1.2.1/jellyfin-iptv-catchup-1.2.1.zip",
+        "checksum": "8ab2936a49ea5104994fba5acf73889d",
+        "timestamp": "2026-12-03T19:28:22+00:00"
+      },
+      {
         "version": "1.2.0.0",
         "changelog": "Plugin settings web form, repository files, and automated releases (1.2.0) (#3)",
         "targetAbi": "12.4.0.0",
