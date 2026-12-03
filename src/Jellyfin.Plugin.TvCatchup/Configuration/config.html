@@ -118,7 +118,6 @@
             </form>
             <datalist id="tvCatchupChannelList"></datalist>
         </div>
-    </div>
 
     <script>
         (function () {
@@ -145,12 +144,17 @@
                     var detail = text;
                     try {
                         var parsed = JSON.parse(text);
-                        detail = parsed.message || parsed.title || text;
+                        detail = parsed.message || parsed.detail || parsed.title || text;
                     } catch (e) {
                         // Not JSON — keep the raw body.
                     }
                     return detail || ('HTTP ' + response.status);
                 });
+            }
+
+            function isResponseError(value) {
+                // ApiClient rejects with the raw Response for status >= 400.
+                return !!value && typeof value.status === 'number' && typeof value.text === 'function';
             }
 
             function loadChannels() {
@@ -343,8 +347,12 @@
             }
 
             function detectSources() {
+                // Count only — validating the current form here would abort the
+                // detect (and strand the loading spinner) whenever the form holds
+                // a half-finished source, which is exactly when users reach for
+                // auto-detect.
+                var existingCount = sourceCards().length;
                 Dashboard.showLoadingMsg();
-                var existing = collectSources();
                 var url = ApiClient.getUrl('Catchup/DetectSources');
                 ApiClient.ajax({ type: 'POST', url: url }).then(function (response) {
                     if (!response.ok) {
@@ -360,13 +368,19 @@
                         alert('No sources detected. Check that Live TV settings contain an M3U tuner with a playlist URL and an XMLTV guide URL.');
                         return;
                     }
-                    if (existing.length > 0 &&
-                        !confirm('Replace the ' + existing.length + ' configured source(s) with the ' + sources.length + ' detected one(s)?')) {
+                    if (existingCount > 0 &&
+                        !confirm('Replace the ' + existingCount + ' configured source(s) with the ' + sources.length + ' detected one(s)?')) {
                         return;
                     }
                     renderSources(sources);
                 }).catch(function (error) {
                     Dashboard.hideLoadingMsg();
+                    if (isResponseError(error)) {
+                        failMessage(error).then(function (message) {
+                            alert('Source detection failed: ' + message);
+                        });
+                        return;
+                    }
                     alert('Source detection failed: ' + (error && error.message ? error.message : error));
                 });
             }
@@ -408,6 +422,12 @@
                     refreshHistory();
                 }).catch(function (error) {
                     Dashboard.hideLoadingMsg();
+                    if (isResponseError(error)) {
+                        failMessage(error).then(function (message) {
+                            alert('Saving failed: ' + message);
+                        });
+                        return;
+                    }
                     alert('Saving failed: ' + (error && error.message ? error.message : error));
                 });
                 return false;
@@ -456,5 +476,6 @@
             bindEvents();
         })();
     </script>
+    </div>
 </body>
 </html>
