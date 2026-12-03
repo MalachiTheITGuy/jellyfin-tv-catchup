@@ -102,4 +102,26 @@ Every completed programme on a mapped catch-up channel appears under **Live TV �
 - The mirror follows the same boundaries as guide playback: completed programmes only, at most six hours long, only channels with a catch-up mapping and a visible Live TV channel. An entry disappears automatically once its programme falls out of the channel's catch-up window, because the provider no longer serves that stream.
 - To keep a programme longer than the channel's window, record it from the guide. The full programme downloads as a normal MPEG-TS recording into the same `Archive …` folder and permanently replaces the `.strm` entry; retained recordings are never removed by the mirror.
 - Editing a source URL in the configuration rewrites the affected entries on the next sweep, so no manual cleanup is needed after a config fix.
-- The mirror runs in both the stock and native-DVR builds and requires no Web changes. Set `<AutoMirror>false</AutoMirror>` inside `CatchupConfiguration` in `Jellyfin.Plugin.TvCatchup.xml` to turn it off; it is enabled by default, including when upgrading from an older configuration.
+- The mirror runs in both the stock and native-DVR builds and requires no Web changes. Turn it off with the **Mirror completed programmes to the DVR** checkbox on the plugin settings page (the equivalent of `<AutoMirror>false</AutoMirror>`); it is enabled by default, including when upgrading from an older configuration.
+## Plugin settings page
+
+Dashboard → Plugins → IPTV Catch-up opens a settings form, so `Jellyfin.Plugin.TvCatchup.xml` never needs hand-editing:
+
+- **Sources**: add, edit and remove catch-up sources — ID, M3U playlist URL, XMLTV guide URL, optional playlist user agent and archive origin — with a Remove button per source.
+- **Channel mappings**: every source carries a mapping table that ties a playlist `tvg-id` to a Jellyfin Live TV channel picked from a dropdown of the server's channels, so mapping a large library is a few clicks instead of XML. XMLTV guide channel IDs stay optional.
+- **Auto-detect from Live TV tuners** fills the whole form from the M3U tuner and XMLTV guide already configured under Live TV settings — one click produces sources and mappings for every channel, and nothing is saved until Save is pressed.
+- **Save** persists the configuration and immediately triggers the `Refresh IPTV catch-up history` scheduled task, so new mappings take effect without waiting for the hourly refresh.
+
+## Installing as a plugin repository
+
+Add this URL under Dashboard → Plugins → Repositories:
+
+```
+https://raw.githubusercontent.com/MalachiTheITGuy/jellyfin-tv-catchup/master/manifest.json
+```
+
+The `repository.json` file at the repository root records the same name/URL pair for tooling. Once added, the catalog lists every published version and new releases show up automatically.
+
+## Releases
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. The workflow verifies the tag against `<Version>` in the plugin csproj, builds, runs the test suite, packages `dist/jellyfin-iptv-catchup-<version>.zip` with `tools/package_release.py` (plus the `.sha256` sidecar), publishes the GitHub release with both assets, and commits the refreshed `manifest.json` entry — MD5 checksum, release download URL, changelog from the tag subject — back to `master` with `tools/update_manifest.py`. The two scripts are also usable by hand as a fallback; either way the catalog and the release assets stay in lockstep.
