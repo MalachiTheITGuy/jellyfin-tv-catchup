@@ -10,13 +10,14 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
+using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Jellyfin.Plugin.TvCatchup;
 
-public sealed class Plugin : BasePlugin<CatchupConfiguration>
+public sealed class Plugin : BasePlugin<CatchupConfiguration>, IHasWebPages
 {
     public Plugin(IApplicationPaths paths, IXmlSerializer serializer)
         : base(paths, serializer)
@@ -25,6 +26,23 @@ public sealed class Plugin : BasePlugin<CatchupConfiguration>
     }
 
     public static Plugin? Instance { get; private set; }
+
+    /// <summary>
+    /// Gets the embedded resource name of the settings page served at
+    /// /web/ConfigurationPage?name=iptvcatchup.
+    /// </summary>
+    public const string ConfigurationPageResource = "Jellyfin.Plugin.TvCatchup.Configuration.config.html";
+
+    /// <inheritdoc />
+    public IEnumerable<PluginPageInfo> GetPages() =>
+    [
+        new PluginPageInfo
+        {
+            Name = "iptvcatchup",
+            DisplayName = "IPTV Catch-up",
+            EmbeddedResourcePath = ConfigurationPageResource
+        }
+    ];
 
     public override string Name => "IPTV Catch-up";
 

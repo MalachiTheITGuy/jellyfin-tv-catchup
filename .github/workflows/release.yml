@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+        with:
+          # The tag annotation body becomes the release notes.
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Verify the tag matches the project version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CSPROJ_VERSION="$(grep -oP '(?<=<Version>)[^<]+' src/Jellyfin.Plugin.TvCatchup/Jellyfin.Plugin.TvCatchup.csproj)"
+          if [ "$TAG_VERSION" != "$CSPROJ_VERSION" ]; then
+            echo "::error::Tag v$TAG_VERSION does not match csproj Version $CSPROJ_VERSION. Bump <Version> before tagging."
+            exit 1
+          fi
+
+      - name: Build
+        run: dotnet build tests/Jellyfin.Plugin.TvCatchup.Tests/Jellyfin.Plugin.TvCatchup.Tests.csproj -c Release
+
+      - name: Test
+        run: dotnet test tests/Jellyfin.Plugin.TvCatchup.Tests/Jellyfin.Plugin.TvCatchup.Tests.csproj -c Release --no-build
+
+      - name: Package
+        run: python3 tools/package_release.py "$GITHUB_REF_NAME"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES="$(git tag -l "$GITHUB_REF_NAME" --format='%(contents)')"
+          if [ -z "$NOTES" ]; then
+            NOTES="IPTV Catch-up $VERSION"
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/jellyfin-iptv-catchup-$VERSION.zip" \
+            "dist/jellyfin-iptv-catchup-$VERSION.zip.sha256" \
+            --title "IPTV Catch-up $VERSION" \
+            --notes "$NOTES"
+
+      - name: Update the catalog manifest
+        run: python3 tools/update_manifest.py "$GITHUB_REF_NAME"
+
+      - name: Commit the manifest back to the default branch
+        run: |
+          if git diff --quiet -- manifest.json; then
+            echo "manifest.json already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          git commit -m "Update plugin catalog manifest for $GITHUB_REF_NAME"
+          git push origin HEAD:master
