@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>IPTV Catch-up</title>
+    <style>
+        .tvCatchupSourceCard {
+            border: 1px solid rgba(128, 128, 128, 0.45);
+            border-radius: 8px;
+            padding: 0.8em 1em 1em;
+            margin-bottom: 1.2em;
+        }
+
+        .tvCatchupSourceCard .sectionTitleContainer {
+            justify-content: space-between;
+        }
+
+        .tvCatchupMapTable {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 0.4em 0 0.8em;
+        }
+
+        .tvCatchupMapTable th,
+        .tvCatchupMapTable td {
+            padding: 0.3em 0.5em;
+            text-align: left;
+            vertical-align: middle;
+            border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+        }
+
+        .tvCatchupMapTable th {
+            font-weight: 600;
+            opacity: 0.85;
+        }
+
+        .tvCatchupMapTable .mapRemoveCell {
+            width: 6.5em;
+            text-align: right;
+        }
+
+        .tvCatchupActions {
+            display: flex;
+            gap: 0.8em;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+    </style>
+</head>
+<body>
+    <div data-role="page" class="page type-interior pluginConfigurationPage tvCatchupConfigurationPage">
+        <div data-role="content" class="content-primary">
+            <form class="tvCatchupConfigurationForm">
+                <div class="verticalSection verticalSection-extrabottompadding">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">IPTV Catch-up settings</h2>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label>
+                            <input type="checkbox" is="emby-checkbox" id="chkAutoMirror" />
+                            <span>Mirror completed programmes to the DVR</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Writes every completed catch-up programme that is still inside its channel's catch-up
+                            window into the Live TV recordings folder as an Archive &lt;start&gt; &lt;id&gt; folder
+                            containing a Recording.strm stream link plus an NFO sidecar. Entries disappear on their
+                            own once the programme leaves the provider's catch-up window. Uncheck to restore the
+                            manual record-only behaviour.
+                        </div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label>
+                            <input type="checkbox" is="emby-checkbox" id="chkDisableWebIntegration" />
+                            <span>Disable guide integration buttons</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Turns off the catch-up play and record buttons that this plugin injects into the Live TV
+                            guide. Channel mappings and mirroring keep working either way.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="verticalSection verticalSection-extrabottompadding">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">Catch-up sources</h2>
+                    </div>
+                    <div class="fieldDescription">
+                        Each source pairs an M3U playlist with an XMLTV guide. Channel mappings tie a playlist
+                        channel (its tvg-id) to a Jellyfin Live TV channel, which is what makes catch-up playback,
+                        mirroring and the guide buttons work for that channel.
+                    </div>
+                    <div class="inputContainer">
+                        <div class="tvCatchupActions">
+                            <button is="emby-button" type="button" class="raised button-submit" id="btnDetect">
+                                Auto-detect from Live TV tuners
+                            </button>
+                            <button is="emby-button" type="button" class="raised button-alt" id="btnAddSource">
+                                Add source
+                            </button>
+                        </div>
+                        <div class="fieldDescription">
+                            Auto-detect reads the M3U tuner and XMLTV guide configuration from Live TV settings and
+                            fills the form below with sources and channel mappings — no XML editing needed, even for
+                            large libraries. Nothing is saved until you press Save.
+                        </div>
+                    </div>
+                    <div id="sourceList"></div>
+                    <div id="sourceEmptyHint" class="fieldDescription" style="display: none;">
+                        No sources configured yet. Use Auto-detect or Add source above.
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <button is="emby-button" type="submit" class="raised button-submit block" id="btnSave">
+                        Save
+                    </button>
+                </div>
+            </form>
+            <datalist id="tvCatchupChannelList"></datalist>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            var PLUGIN_ID = '26104f9d-743e-42a8-a043-f2ce65edec27';
+            var GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            var channelNames = {};
+
+            function pick(config, pascal, camel) {
+                return config[pascal] !== undefined ? config[pascal] : config[camel];
+            }
+
+            function page() {
+                return document.querySelector('.tvCatchupConfigurationPage');
+            }
+
+            function sourceCards() {
+                return Array.prototype.slice.call(document.querySelectorAll('.tvCatchupSourceCard'));
+            }
+
+            function failMessage(response) {
+                return response.text().then(function (text) {
+                    var detail = text;
+                    try {
+                        var parsed = JSON.parse(text);
+                        detail = parsed.message || parsed.title || text;
+                    } catch (e) {
+                        // Not JSON — keep the raw body.
+                    }
+                    return detail || ('HTTP ' + response.status);
+                });
+            }
+
+            function loadChannels() {
+                var all = [];
+                var limit = 500;
+
+                function next(start) {
+                    var url = ApiClient.getUrl('LiveTv/Channels', {
+                        userId: ApiClient.getCurrentUserId(),
+                        startIndex: start,
+                        limit: limit,
+                        sortBy: 'SortName'
+                    });
+                    return ApiClient.getJSON(url).then(function (result) {
+                        var items = (result && result.Items) || [];
+                        all = all.concat(items);
+                        var total = (result && result.TotalRecordCount) || all.length;
+                        if (items.length > 0 && all.length < total) {
+                            return next(all.length);
+                        }
+                        return all;
+                    });
+                }
+
+                return next(0).then(function (items) {
+                    channelNames = {};
+                    var options = items.map(function (item) {
+                        channelNames[String(item.Id).toLowerCase()] = item.Name;
+                        return '<option value="' + item.Id + '">' + (item.Name || item.Id) + '</option>';
+                    });
+                    document.getElementById('tvCatchupChannelList').innerHTML = options.join('');
+                });
+            }
+
+            function mappingRow(mapping) {
+                mapping = mapping || {};
+                var tvgId = mapping.TvgId !== undefined ? mapping.TvgId : '';
+                var channelId = mapping.ChannelId !== undefined ? mapping.ChannelId : '';
+                var guideId = mapping.GuideChannelId !== undefined ? mapping.GuideChannelId : '';
+                return '<tr>' +
+                    '<td><input is="emby-input" type="text" class="mapTvgId" label="Playlist channel (tvg-id):" value="' + escapeHtml(tvgId) + '" /></td>' +
+                    '<td><input is="emby-input" type="text" list="tvCatchupChannelList" class="mapChannel" label="Jellyfin Live TV channel:" value="' + escapeHtml(channelId) + '" /></td>' +
+                    '<td><input is="emby-input" type="text" class="mapGuideChannelId" label="XMLTV guide channel ID (optional):" value="' + escapeHtml(guideId) + '" /></td>' +
+                    '<td class="mapRemoveCell"><button is="emby-button" type="button" class="raised button-alt btnRemoveMapping">Remove</button></td>' +
+                    '</tr>';
+            }
+
+            function sourceCard(source, index) {
+                source = source || {};
+                return '<div class="verticalSection tvCatchupSourceCard" data-source-index="' + index + '">' +
+                    '<div class="sectionTitleContainer flex align-items-center">' +
+                    '<h3 class="sectionTitle">Source ' + (index + 1) + '</h3>' +
+                    '<button is="emby-button" type="button" class="raised button-alt btnRemoveSource">Remove source</button>' +
+                    '</div>' +
+                    '<div class="inputContainer"><input is="emby-input" type="text" class="txtSourceId" label="Source ID:" value="' + escapeHtml(source.Id || '') + '" placeholder="e.g. provider-a" /></div>' +
+                    '<div class="inputContainer"><input is="emby-input" type="text" class="txtPlaylistUrl" label="Playlist URL (M3U):" value="' + escapeHtml(source.PlaylistUrl || '') + '" placeholder="https://example.com/playlist.m3u" /></div>' +
+                    '<div class="inputContainer"><input is="emby-input" type="text" class="txtGuideUrl" label="Guide URL (XMLTV):" value="' + escapeHtml(source.GuideUrl || '') + '" placeholder="https://example.com/guide.xml" /></div>' +
+                    '<div class="inputContainer"><input is="emby-input" type="text" class="txtPlaylistUserAgent" label="Playlist user agent (optional):" value="' + escapeHtml(source.PlaylistUserAgent || '') + '" /></div>' +
+                    '<div class="inputContainer"><input is="emby-input" type="text" class="txtArchiveOrigin" label="Archive origin (optional):" value="' + escapeHtml(source.ArchiveOrigin || '') + '" placeholder="https://example.com" /></div>' +
+                    '<div class="fieldDescription">Channel mappings</div>' +
+                    '<table class="tvCatchupMapTable">' +
+                    '<thead><tr><th>Playlist channel (tvg-id)</th><th>Jellyfin Live TV channel</th><th>XMLTV guide channel (optional)</th><th></th></tr></thead>' +
+                    '<tbody class="mapBody">' +
+                    ((source.ChannelMappings || []).map(mappingRow).join('') || mappingRow()) +
+                    '</tbody>' +
+                    '</table>' +
+                    '<button is="emby-button" type="button" class="raised button-alt btnAddMapping">Add channel mapping</button>' +
+                    '</div>';
+            }
+
+            function escapeHtml(value) {
+                return String(value)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            function renderSources(sources) {
+                var list = document.getElementById('sourceList');
+                list.innerHTML = (sources || []).map(sourceCard).join('');
+                renumber();
+                updateEmptyHint();
+            }
+
+            function renumber() {
+                sourceCards().forEach(function (card, index) {
+                    card.setAttribute('data-source-index', index);
+                    var title = card.querySelector('.sectionTitle');
+                    if (title) {
+                        title.textContent = 'Source ' + (index + 1);
+                    }
+                });
+            }
+
+            function updateEmptyHint() {
+                var empty = sourceCards().length === 0;
+                document.getElementById('sourceEmptyHint').style.display = empty ? '' : 'none';
+            }
+
+            function addSource() {
+                var list = document.getElementById('sourceList');
+                list.insertAdjacentHTML('beforeend', sourceCard({}, sourceCards().length));
+                renumber();
+                updateEmptyHint();
+            }
+
+            function collectSources() {
+                var sources = [];
+                var seenIds = {};
+                for (var i = 0; i < sourceCards().length; i++) {
+                    var card = sourceCards()[i];
+                    var id = card.querySelector('.txtSourceId').value.trim();
+                    var playlist = card.querySelector('.txtPlaylistUrl').value.trim();
+                    var guide = card.querySelector('.txtGuideUrl').value.trim();
+                    var userAgent = card.querySelector('.txtPlaylistUserAgent').value.trim();
+                    var archiveOrigin = card.querySelector('.txtArchiveOrigin').value.trim();
+
+                    if (!id && !playlist && !guide && !userAgent && !archiveOrigin) {
+                        continue; // Blank card left over from Add source.
+                    }
+
+                    if (!id) {
+                        throw new Error('Source ' + (i + 1) + ': a source ID is required.');
+                    }
+                    if (seenIds[id]) {
+                        throw new Error('Source ' + (i + 1) + ': duplicate source ID "' + id + '".');
+                    }
+                    if (!playlist) {
+                        throw new Error('Source ' + (i + 1) + ' (' + id + '): a playlist URL is required.');
+                    }
+                    if (!guide) {
+                        throw new Error('Source ' + (i + 1) + ' (' + id + '): a guide URL is required.');
+                    }
+                    seenIds[id] = true;
+
+                    var mappings = [];
+                    var seenTvgIds = {};
+                    var rows = Array.prototype.slice.call(card.querySelectorAll('.mapBody tr'));
+                    for (var j = 0; j < rows.length; j++) {
+                        var tvgId = rows[j].querySelector('.mapTvgId').value.trim();
+                        var channelId = rows[j].querySelector('.mapChannel').value.trim();
+                        var guideChannelId = rows[j].querySelector('.mapGuideChannelId').value.trim();
+                        if (!tvgId && !channelId && !guideChannelId) {
+                            continue;
+                        }
+                        if (!tvgId) {
+                            throw new Error('Source ' + id + ', mapping row ' + (j + 1) + ': the playlist channel (tvg-id) is required.');
+                        }
+                        if (!channelId) {
+                            throw new Error('Source ' + id + ', mapping "' + tvgId + '": choose the matching Jellyfin Live TV channel.');
+                        }
+                        if (!GUID_PATTERN.test(channelId)) {
+                            throw new Error('Source ' + id + ', mapping "' + tvgId + '": "' + channelId + '" is not a channel ID. Pick the channel from the dropdown list.');
+                        }
+                        if (seenTvgIds[tvgId]) {
+                            throw new Error('Source ' + id + ': duplicate mapping for "' + tvgId + '".');
+                        }
+                        seenTvgIds[tvgId] = true;
+                        mappings.push({
+                            TvgId: tvgId,
+                            ChannelId: channelId,
+                            GuideChannelId: guideChannelId || null
+                        });
+                    }
+
+                    sources.push({
+                        Id: id,
+                        PlaylistUrl: playlist,
+                        PlaylistUserAgent: userAgent || null,
+                        GuideUrl: guide,
+                        ArchiveOrigin: archiveOrigin || null,
+                        ChannelMappings: mappings
+                    });
+                }
+                return sources;
+            }
+
+            function loadConfiguration() {
+                Dashboard.showLoadingMsg();
+                window.ApiClient.getPluginConfiguration(PLUGIN_ID).then(function (config) {
+                    document.getElementById('chkAutoMirror').checked = pick(config, 'AutoMirror', 'autoMirror') !== false;
+                    document.getElementById('chkDisableWebIntegration').checked = pick(config, 'DisableWebIntegration', 'disableWebIntegration') === true;
+                    renderSources(pick(config, 'Sources', 'sources') || []);
+                    Dashboard.hideLoadingMsg();
+                }).catch(function () {
+                    Dashboard.hideLoadingMsg();
+                    alert('Could not load the plugin configuration.');
+                });
+            }
+
+            function detectSources() {
+                Dashboard.showLoadingMsg();
+                var existing = collectSources();
+                var url = ApiClient.getUrl('Catchup/DetectSources');
+                ApiClient.ajax({ type: 'POST', url: url }).then(function (response) {
+                    if (!response.ok) {
+                        return failMessage(response).then(function (message) {
+                            throw new Error(message);
+                        });
+                    }
+                    return response.json();
+                }).then(function (detected) {
+                    var sources = pick(detected || {}, 'Sources', 'sources') || [];
+                    Dashboard.hideLoadingMsg();
+                    if (sources.length === 0) {
+                        alert('No sources detected. Check that Live TV settings contain an M3U tuner with a playlist URL and an XMLTV guide URL.');
+                        return;
+                    }
+                    if (existing.length > 0 &&
+                        !confirm('Replace the ' + existing.length + ' configured source(s) with the ' + sources.length + ' detected one(s)?')) {
+                        return;
+                    }
+                    renderSources(sources);
+                }).catch(function (error) {
+                    Dashboard.hideLoadingMsg();
+                    alert('Source detection failed: ' + (error && error.message ? error.message : error));
+                });
+            }
+
+            function refreshHistory() {
+                // Best effort: pick up the saved configuration immediately instead of
+                // waiting for the hourly scheduled refresh.
+                ApiClient.getJSON(ApiClient.getUrl('ScheduledTasks')).then(function (tasks) {
+                    var task = (tasks || []).find(function (candidate) {
+                        return candidate.Key === 'RefreshIptvCatchupHistory';
+                    });
+                    if (task) {
+                        ApiClient.ajax({
+                            type: 'POST',
+                            url: ApiClient.getUrl('ScheduledTasks/Running/' + task.Id)
+                        }).catch(function () { /* reported by the task list UI if it matters */ });
+                    }
+                }).catch(function () { /* non-fatal */ });
+            }
+
+            function save(event) {
+                event.preventDefault();
+                var sources;
+                try {
+                    sources = collectSources();
+                } catch (error) {
+                    alert(error.message);
+                    return false;
+                }
+
+                Dashboard.showLoadingMsg();
+                window.ApiClient.getPluginConfiguration(PLUGIN_ID).then(function (config) {
+                    config.AutoMirror = document.getElementById('chkAutoMirror').checked;
+                    config.DisableWebIntegration = document.getElementById('chkDisableWebIntegration').checked;
+                    config.Sources = sources;
+                    return window.ApiClient.updatePluginConfiguration(PLUGIN_ID, config);
+                }).then(function (result) {
+                    Dashboard.processPluginConfigurationUpdateResult(result);
+                    refreshHistory();
+                }).catch(function (error) {
+                    Dashboard.hideLoadingMsg();
+                    alert('Saving failed: ' + (error && error.message ? error.message : error));
+                });
+                return false;
+            }
+
+            function bindEvents() {
+                page().addEventListener('pageshow', function () {
+                    loadConfiguration();
+                    loadChannels().catch(function () {
+                        alert('Could not load the Live TV channel list. Channel dropdowns will stay empty until this page is reopened.');
+                    });
+                });
+
+                document.querySelector('.tvCatchupConfigurationForm').addEventListener('submit', save);
+                document.getElementById('btnAddSource').addEventListener('click', addSource);
+                document.getElementById('btnDetect').addEventListener('click', detectSources);
+
+                document.getElementById('sourceList').addEventListener('click', function (event) {
+                    var target = event.target;
+                    var addMapping = target.closest ? target.closest('.btnAddMapping') : null;
+                    if (addMapping) {
+                        var body = addMapping.closest('.tvCatchupSourceCard').querySelector('.mapBody');
+                        body.insertAdjacentHTML('beforeend', mappingRow());
+                        return;
+                    }
+                    var removeMapping = target.closest ? target.closest('.btnRemoveMapping') : null;
+                    if (removeMapping) {
+                        var row = removeMapping.closest('tr');
+                        if (row && row.parentNode) {
+                            row.parentNode.removeChild(row);
+                        }
+                        return;
+                    }
+                    var removeSource = target.closest ? target.closest('.btnRemoveSource') : null;
+                    if (removeSource) {
+                        var card = removeSource.closest('.tvCatchupSourceCard');
+                        if (card && confirm('Remove this source and all of its channel mappings?')) {
+                            card.parentNode.removeChild(card);
+                            renumber();
+                            updateEmptyHint();
+                        }
+                    }
+                });
+            }
+
+            bindEvents();
+        })();
+    </script>
+</body>
+</html>
