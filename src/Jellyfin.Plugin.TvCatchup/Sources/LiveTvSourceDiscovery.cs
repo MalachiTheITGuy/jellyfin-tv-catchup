@@ -161,6 +161,17 @@ public sealed class LiveTvSourceDiscovery(
 
             steps.Add(readStep + ".");
 
+            // Providers whose catch-up URLs live on a different host than the playlist would be
+            // rejected channel-by-channel by the strict reader at refresh time. Recording the
+            // dominant archive origin here lets that source refresh to a real snapshot instead
+            // of an empty one (the same-origin gate in CatchupSources.Read accepts it).
+            var archiveOrigin = DominantArchiveOrigin(entries, playlist);
+            if (archiveOrigin is not null)
+            {
+                steps.Add($"tuner {number}: catch-up URLs are served from {archiveOrigin} while the playlist is on " +
+                    $"{playlist.GetLeftPart(UriPartial.Authority)} — the source records {archiveOrigin} as its archive origin.");
+            }
+
             var cache = await readChannelCache(tuner.Id).ConfigureAwait(false);
             var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (guide.ChannelMappings is not null)
@@ -195,6 +206,7 @@ public sealed class LiveTvSourceDiscovery(
                 PlaylistUrl = tuner.Url,
                 PlaylistUserAgent = tuner.UserAgent,
                 GuideUrl = guide.Path,
+                ArchiveOrigin = archiveOrigin,
                 ChannelMappings = match.Mappings
             });
         }
@@ -202,6 +214,34 @@ public sealed class LiveTvSourceDiscovery(
         logger.LogInformation("Catch-up detected {SourceCount} existing Live TV sources and {ChannelCount} archive channels.",
             sources.Count, sources.Sum(source => source.ChannelMappings.Length));
         return new CatchupDetectionResult(sources.ToArray(), [.. steps]);
+    }
+
+    /// <summary>
+    /// The dominant origin of a playlist's catch-up-source templates when it differs from the
+    /// playlist's own origin, or null. Strict playback validation rejects cross-origin archive
+    /// URLs channel-by-channel, so without this a cross-origin provider refreshes to an empty
+    /// snapshot. Only a bare, parseable origin is ever recorded; anything else is left to the
+    /// refresh's rejection log.
+    /// </summary>
+    private static string? DominantArchiveOrigin(
+        IReadOnlyDictionary<string, PlaylistMappingEntry> entries,
+        Uri playlist)
+    {
+        var dominant = entries.Values
+            .Select(entry => entry.ArchiveOrigin)
+            .Where(origin => !string.IsNullOrWhiteSpace(origin))
+            .Cast<string>()
+            .GroupBy(origin => origin, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(group => group.Count())
+            .FirstOrDefault();
+        if (dominant is null
+            || !SourceAddress.TryParse(dominant.Key, out var archive)
+            || SourceAddress.SameOrigin(archive, playlist))
+        {
+            return null;
+        }
+
+        return dominant.Key;
     }
 
     /// <summary>

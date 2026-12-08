@@ -6,14 +6,23 @@ namespace Jellyfin.Plugin.TvCatchup.Sources;
 
 internal static class CatchupSources
 {
-    public static IEnumerable<ConfiguredSource> Read(CatchupConfiguration configuration)
+    /// <param name="configuration">The saved settings to read.</param>
+    /// <param name="dropped">Optional sink that receives one human-readable reason for every
+    /// source that was skipped. A source silently dropped here never refreshes and never
+    /// mirrors, so every skip must be reportable.</param>
+    public static IEnumerable<ConfiguredSource> Read(CatchupConfiguration configuration, Action<string>? dropped = null)
     {
-        var sources = configuration.Sources
+        var groups = configuration.Sources
             .Where(source => !string.IsNullOrWhiteSpace(source.Id))
             .GroupBy(source => source.Id, StringComparer.Ordinal)
-            .Where(group => group.Count() == 1)
-            .Select(group => group.Single())
             .ToArray();
+        foreach (var duplicate in groups.Where(group => group.Count() > 1))
+        {
+            dropped?.Invoke(
+                $"source \"{duplicate.Key}\": the id appears {duplicate.Count()} times in settings — every copy was skipped");
+        }
+
+        var sources = groups.Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
         var uniqueChannelIds = sources.SelectMany(source => source.ChannelMappings)
             .Where(mapping => mapping.ChannelId != Guid.Empty && !string.IsNullOrWhiteSpace(mapping.TvgId))
             .GroupBy(mapping => mapping.ChannelId)
@@ -26,6 +35,8 @@ internal static class CatchupSources
             if (!SourceAddress.TryParse(source.PlaylistUrl, out var playlist)
                 || !SourceAddress.TryParse(source.GuideUrl, out var guide))
             {
+                dropped?.Invoke(
+                    $"source \"{source.Id}\": the playlist or guide URL is not a plain HTTP(S) URL without credentials");
                 continue;
             }
 
@@ -35,6 +46,8 @@ internal static class CatchupSources
                 if (!SourceAddress.TryParse(source.ArchiveOrigin, out var explicitOrigin)
                     || explicitOrigin.AbsolutePath != "/" || explicitOrigin.Query.Length != 0)
                 {
+                    dropped?.Invoke(
+                        $"source \"{source.Id}\": the archive origin \"{source.ArchiveOrigin}\" must be a bare origin such as https://host:port (no path or query)");
                     continue;
                 }
 
@@ -50,6 +63,8 @@ internal static class CatchupSources
                 .ToArray();
             if (channelMappings.Length == 0)
             {
+                dropped?.Invoke(
+                    $"source \"{source.Id}\": no usable channel mappings remain (empty rows, duplicate tvg-ids, or one Jellyfin channel mapped from several rows)");
                 continue;
             }
 

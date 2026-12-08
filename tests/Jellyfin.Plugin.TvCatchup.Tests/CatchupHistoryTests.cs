@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using Jellyfin.Plugin.TvCatchup.Sources;
 using MediaBrowser.Common.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -219,68 +220,76 @@ public sealed class CatchupHistoryTests : IDisposable
             ChannelMappings = [new() { TvgId = "shared", ChannelId = channelId }]
         };
 
-    private sealed class TestClock(DateTimeOffset now) : TimeProvider
+    [Fact]
+    public async Task RefreshWarnsWhenAConfiguredSourceIsUnreadable()
     {
-        public DateTimeOffset Now { get; set; } = now;
+        SetSource(FirstHost, "First programme");
+        var source = Source("first", FirstHost, FirstChannel);
+        source.ArchiveOrigin = $"https://{FirstHost}/has/a/path";
+        var configuration = Configuration(source);
+        var logger = new RecordingLogger<CatchupHistory>();
+        using var history = new CatchupHistory(new TestPaths(_directory), _clients, _clock, logger);
 
-        public override DateTimeOffset GetUtcNow() => Now;
+        await history.RefreshAsync(configuration, CancellationToken.None);
+
+        Assert.True(logger.Contains(LogLevel.Warning, "source \"first\""), logger.Dump());
+        Assert.True(logger.Contains(LogLevel.Warning, "must be a bare origin"), logger.Dump());
+        Assert.True(logger.Contains(LogLevel.Warning, "none of the 1 configured sources are readable"), logger.Dump());
     }
 
-    private sealed class TestClientFactory : IHttpClientFactory
+    [Fact]
+    public async Task RefreshWarnsWhenThePlaylistRejectsEveryMappedChannel()
     {
-        public Dictionary<(string Host, string Path), string> Responses { get; } = [];
+        SetSource(FirstHost, "First programme");
+        _clients.Responses[(FirstHost, "/playlist.m3u")] = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="shared", Shared
+            https://first.example/live.m3u8
+            """;
+        var configuration = Configuration(Source("first", FirstHost, FirstChannel));
+        var logger = new RecordingLogger<CatchupHistory>();
+        using var history = new CatchupHistory(new TestPaths(_directory), _clients, _clock, logger);
 
-        public (string Path, bool ContentEncoded)? CompressedGuide { get; set; }
+        await history.RefreshAsync(configuration, CancellationToken.None);
 
-        public HttpClient CreateClient(string name) => new(new Handler(this));
-
-        private sealed class Handler(TestClientFactory fixture) : HttpMessageHandler
-        {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            {
-                var uri = request.RequestUri!;
-                var response = fixture.Responses.TryGetValue((uri.Host, uri.AbsolutePath), out var body)
-                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
-                    : new HttpResponseMessage(HttpStatusCode.NotFound);
-                if (fixture.CompressedGuide is { } guide && uri.AbsolutePath == guide.Path && body is not null)
-                {
-                    using var bytes = new MemoryStream();
-                    using (var gzip = new GZipStream(bytes, CompressionMode.Compress, leaveOpen: true))
-                    {
-                        gzip.Write(Encoding.UTF8.GetBytes(body));
-                    }
-
-                    response.Content.Dispose();
-                    response.Content = new ByteArrayContent(bytes.ToArray());
-                    if (guide.ContentEncoded)
-                    {
-                        response.Content.Headers.ContentEncoding.Add("gzip");
-                    }
-                }
-
-                return Task.FromResult(response);
-            }
-        }
+        Assert.True(logger.Contains(LogLevel.Warning, "accepted 0 of 1 mapped channels"), logger.Dump());
+        Assert.True(logger.Contains(LogLevel.Warning, "no-catchup-metadata=1"), logger.Dump());
+        Assert.Empty(history.GetProgrammes(configuration, new HashSet<Guid> { FirstChannel }, DateTimeOffset.MinValue, DateTimeOffset.MaxValue));
     }
 
-    internal sealed class TestPaths(string path) : IApplicationPaths
+    [Fact]
+    public async Task RefreshWarnsWhenTheGuideMatchesNoMappedChannel()
     {
-        public string ProgramDataPath => throw new NotSupportedException();
-        public string WebPath => throw new NotSupportedException();
-        public string ProgramSystemPath => throw new NotSupportedException();
-        public string DataPath => path;
-        public string ImageCachePath => throw new NotSupportedException();
-        public string PluginsPath => throw new NotSupportedException();
-        public string PluginConfigurationsPath => throw new NotSupportedException();
-        public string LogDirectoryPath => throw new NotSupportedException();
-        public string ConfigurationDirectoryPath => throw new NotSupportedException();
-        public string SystemConfigurationFilePath => throw new NotSupportedException();
-        public string CachePath => throw new NotSupportedException();
-        public string TempDirectory => path;
-        public string VirtualDataPath => throw new NotSupportedException();
-        public string TrickplayPath => throw new NotSupportedException();
-        public string BackupPath => throw new NotSupportedException();
-        public void MakeSanityCheckOrThrow() => throw new NotSupportedException();
-        public void CreateAndCheckMarker(string path, string markerName, bool recursive = false) => throw new NotSupportedException();
+        SetSource(FirstHost, "First programme");
+        _clients.Responses[(FirstHost, "/guide.xml")] = """
+            <!DOCTYPE tv SYSTEM "http://invalid.example/xmltv.dtd">
+            <tv><programme channel="something.else" start="20261128232900 -0030" stop="20261129000100 +0000">
+            <title>Other channel</title>
+            </programme></tv>
+            """;
+        var configuration = Configuration(Source("first", FirstHost, FirstChannel));
+        var logger = new RecordingLogger<CatchupHistory>();
+        using var history = new CatchupHistory(new TestPaths(_directory), _clients, _clock, logger);
+
+        await history.RefreshAsync(configuration, CancellationToken.None);
+
+        Assert.True(logger.Contains(LogLevel.Warning, "the guide matched 0 of 1 mapped channels"), logger.Dump());
+        Assert.True(logger.Contains(LogLevel.Warning, "something.else"), logger.Dump());
+        Assert.Empty(history.GetProgrammes(configuration, new HashSet<Guid> { FirstChannel }, DateTimeOffset.MinValue, DateTimeOffset.MaxValue));
+    }
+
+    [Fact]
+    public async Task RefreshLogsAPerSourceSummaryWithCounts()
+    {
+        SetSource(FirstHost, "First programme");
+        var configuration = Configuration(Source("first", FirstHost, FirstChannel));
+        var logger = new RecordingLogger<CatchupHistory>();
+        using var history = new CatchupHistory(new TestPaths(_directory), _clients, _clock, logger);
+
+        await history.RefreshAsync(configuration, CancellationToken.None);
+
+        Assert.True(logger.Contains(LogLevel.Information, "1 mapped channels"), logger.Dump());
+        Assert.True(logger.Contains(LogLevel.Information, "1 guide programmes"), logger.Dump());
+        Assert.True(logger.Contains(LogLevel.Information, "1 snapshot programmes"), logger.Dump());
     }
 }

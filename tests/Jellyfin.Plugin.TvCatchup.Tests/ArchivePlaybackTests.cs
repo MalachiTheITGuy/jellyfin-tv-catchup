@@ -14,7 +14,7 @@ public sealed class ArchivePlaybackTests
         var directory = Directory.CreateTempSubdirectory("catchup-playback-tests-");
         var clients = new TestClients();
         // The provider replies before the service can start an encoder.
-        using var playback = new ArchivePlayback(new CatchupHistoryTests.TestPaths(directory.FullName),
+        using var playback = new ArchivePlayback(new TestPaths(directory.FullName),
             null!, clients, TimeProvider.System, NullLogger<ArchivePlayback>.Instance);
         await playback.StartAsync(CancellationToken.None);
 
@@ -54,7 +54,7 @@ public sealed class ArchivePlaybackTests
     {
         var directory = Directory.CreateTempSubdirectory("catchup-playback-tests-");
         var clock = new TestClock(new DateTimeOffset(2026, 11, 29, 14, 0, 0, TimeSpan.Zero));
-        using var playback = new ArchivePlayback(new CatchupHistoryTests.TestPaths(directory.FullName),
+        using var playback = new ArchivePlayback(new TestPaths(directory.FullName),
             null!, new TestClients(), clock, NullLogger<ArchivePlayback>.Instance);
         await playback.StartAsync(CancellationToken.None);
 
