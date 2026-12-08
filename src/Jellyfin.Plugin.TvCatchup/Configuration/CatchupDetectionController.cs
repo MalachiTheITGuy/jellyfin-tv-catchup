@@ -16,25 +16,31 @@ namespace Jellyfin.Plugin.TvCatchup.Configuration;
 public sealed class CatchupDetectionController(LiveTvSourceDiscovery discovery) : ControllerBase
 {
     /// <summary>
-    /// Runs Live TV tuner discovery and returns the sources and channel mappings it
-    /// would configure. The response is a preview: nothing is persisted until the
-    /// settings page saves the plugin configuration.
+    /// Runs Live TV tuner discovery and returns the sources, channel mappings, and discovery
+    /// diagnostics. The response is a preview: nothing is persisted until the settings page
+    /// saves the plugin configuration.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The detected catch-up configuration.</returns>
+    /// <returns>The detected sources and the discovery steps behind them.</returns>
     [HttpPost("DetectSources")]
-    [ProducesResponseType(typeof(CatchupConfiguration), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(CatchupDetectionResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<ActionResult<CatchupConfiguration>> DetectSources(CancellationToken cancellationToken)
+    public async Task<ActionResult<CatchupDetectionResult>> DetectSources(CancellationToken cancellationToken)
     {
-        var detected = await discovery.DetectAsync(cancellationToken).ConfigureAwait(false);
-        if (detected is null)
+        try
+        {
+            return await discovery.DetectAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The client went away; ASP.NET Core finalizes the response.
+            throw;
+        }
+        catch (Exception failure)
         {
             return Problem(
-                "Source discovery failed. Check that Live TV settings contain an M3U tuner with a playlist URL and an XMLTV guide URL, then review the server log.",
+                "Source discovery failed: " + failure.Message,
                 statusCode: StatusCodes.Status502BadGateway);
         }
-
-        return detected;
     }
 }

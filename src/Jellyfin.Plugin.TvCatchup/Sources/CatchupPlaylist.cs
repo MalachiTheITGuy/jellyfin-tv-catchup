@@ -51,6 +51,84 @@ internal static partial class CatchupPlaylist
         return channels;
     }
 
+    /// <summary>
+    /// Structural playlist parse for live-TV discovery. It applies the same header and
+    /// EXTINF/stream-URL pairing rules as <see cref="Read"/> (a playlist the plugin could not
+    /// play is reported as a parse error), but it does not require catchup metadata or a
+    /// same-origin archive: discovery only builds channel mappings, and playback resolves the
+    /// programme template at runtime from the strict <see cref="Read"/> pass.
+    /// </summary>
+    public static Dictionary<string, PlaylistMappingEntry> ReadEntries(string playlist, Action<string>? skipped = null)
+    {
+        using var lines = new StringReader(playlist);
+        if (lines.ReadLine() is not { } header ||
+            !header.TrimStart('\uFEFF').StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("The source is not an extended M3U playlist.");
+        }
+
+        var entries = new Dictionary<string, PlaylistMappingEntry>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, string>? attributes = null;
+        var hasChannel = false;
+        while (lines.ReadLine() is { } rawLine)
+        {
+            var line = rawLine.Trim();
+            if (line.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (attributes is not null)
+                {
+                    throw new InvalidDataException("An M3U channel has no stream URL.");
+                }
+
+                attributes = ReadAttributes(line.AsSpan(8));
+                continue;
+            }
+
+            if (attributes is null || string.IsNullOrWhiteSpace(line) || line[0] == '#')
+            {
+                continue;
+            }
+
+            AddEntry(attributes, line, entries, seen, skipped);
+            hasChannel = true;
+            attributes = null;
+        }
+
+        if (!hasChannel || attributes is not null)
+        {
+            throw new InvalidDataException("The M3U playlist has no complete channel list.");
+        }
+
+        return entries;
+    }
+
+    private static void AddEntry(
+        Dictionary<string, string> attributes,
+        string streamUrl,
+        Dictionary<string, PlaylistMappingEntry> entries,
+        HashSet<string> seen,
+        Action<string>? skipped)
+    {
+        // The guide channel ties the entry to the XMLTV guide; without it the mapping row
+        // could never resolve a programme at runtime.
+        if (!attributes.TryGetValue("tvg-id", out var id) || string.IsNullOrWhiteSpace(id))
+        {
+            skipped?.Invoke("missing-tvg-id");
+            return;
+        }
+
+        // Mirrors Read: a repeated tvg-id makes both occurrences unusable.
+        if (!seen.Add(id))
+        {
+            entries.Remove(id);
+            skipped?.Invoke("duplicate-tvg-id");
+            return;
+        }
+
+        entries[id] = new PlaylistMappingEntry(streamUrl, attributes.ContainsKey("catchup"));
+    }
+
     private static void AddChannel(
         Dictionary<string, string> attributes,
         string streamUrl,
@@ -201,3 +279,5 @@ internal static partial class CatchupPlaylist
 }
 
 internal sealed record PlaylistChannel(string SourceTemplate, int CatchupDays, string StreamUrl);
+
+internal sealed record PlaylistMappingEntry(string StreamUrl, bool HasCatchup);

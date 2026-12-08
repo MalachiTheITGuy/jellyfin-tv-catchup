@@ -60,6 +60,23 @@ public sealed class ConfigurationPageTests
         Assert.Contains("</script>", html[scriptIdx..], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void SettingsPageChannelPickerIsAConstrainedSelect()
+    {
+        // v1.2.1 shipped a free-text <input list> for the Jellyfin channel. A datalist only
+        // suggests — it never constrains — so a typed channel name or a browser-autocomplete
+        // entry reached collectSources() and failed the GUID check at save time, reporting
+        // "…is not a channel ID" for a channel the user had just picked from the dropdown.
+        // The mapping row now uses a <select> built from LiveTv/Channels, so the value is
+        // always a real channel ID, plus a membership check against the loaded list.
+        var html = ReadPage();
+
+        Assert.Contains("<select class=\"mapChannel\"", html);
+        Assert.DoesNotContain("tvCatchupChannelList", html); // datalist removed with the input
+        Assert.Contains("normalizeChannelId", html);
+        Assert.Contains("is not in the current Live TV channel list", html);
+    }
+
     private static string ReadPage()
     {
         using var stream = typeof(Plugin).Assembly.GetManifestResourceStream(Plugin.ConfigurationPageResource);
