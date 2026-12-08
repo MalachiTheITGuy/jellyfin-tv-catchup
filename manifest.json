@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.2.2.0",
+        "changelog": "Explain failed auto-detect, constrain channel mapping dropdown (1.2.2) (#7)",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/MalachiTheITGuy/jellyfin-tv-catchup/releases/download/v1.2.2/jellyfin-iptv-catchup-1.2.2.zip",
+        "checksum": "a4b879090e03345564c203cd247ebe0f",
+        "timestamp": "2026-12-08T19:30:02+00:00"
+      },
+      {
         "version": "1.2.1.0",
         "changelog": "Fix dead settings page: script outside the page div (1.2.1) (#4)",
         "targetAbi": "12.4.0.0",
