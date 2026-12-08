@@ -77,6 +77,19 @@ public sealed class ConfigurationPageTests
         Assert.Contains("is not in the current Live TV channel list", html);
     }
 
+    [Fact]
+    public void SettingsPageCanonicalizesDashlessChannelIds()
+    {
+        // Jellyfin's JsonGuidConverter writes Guids in "N" format (32 hex, no dashes), so a
+        // detected mapping arrives dashless while the channel list may be dashed. Issue #8:
+        // the page must canonicalize N -> D before the GUID pattern check, otherwise a
+        // correctly detected channel fails validation at save time.
+        var html = ReadPage();
+
+        Assert.Contains("/^[0-9a-f]{32}$/i", html);
+        Assert.Contains("id.slice(0, 8) + '-' + id.slice(8, 12)", html);
+    }
+
     private static string ReadPage()
     {
         using var stream = typeof(Plugin).Assembly.GetManifestResourceStream(Plugin.ConfigurationPageResource);
