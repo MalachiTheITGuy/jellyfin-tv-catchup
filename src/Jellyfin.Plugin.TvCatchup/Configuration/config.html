@@ -192,6 +192,7 @@
             }
 
             function channelOptionHtml(value) {
+                value = normalizeChannelId(value);
                 var emptyLabel = channelList.length
                     ? '— choose a Jellyfin Live TV channel —'
                     : 'Live TV channels not loaded';
@@ -199,8 +200,8 @@
                 var found = false;
                 for (var i = 0; i < channelList.length; i++) {
                     var channel = channelList[i];
-                    var id = String(channel.Id);
-                    var selected = !!value && id.toLowerCase() === String(value).toLowerCase();
+                    var id = normalizeChannelId(channel.Id);
+                    var selected = !!value && id.toLowerCase() === value.toLowerCase();
                     if (selected) {
                         found = true;
                     }
@@ -220,7 +221,7 @@
                 var selects = Array.prototype.slice.call(document.querySelectorAll('select.mapChannel'));
                 for (var i = 0; i < selects.length; i++) {
                     var select = selects[i];
-                    var value = select.value;
+                    var value = normalizeChannelId(select.value);
                     select.innerHTML = channelOptionHtml(value);
                     if (value) {
                         select.value = value;
@@ -235,13 +236,23 @@
                 } else if (/^urn:uuid:/i.test(id)) {
                     id = id.slice(9);
                 }
+                // Jellyfin serializes Guids without dashes (JsonGuidConverter writes "N"),
+                // so a detected channel ID arrives as 32 hex characters while the Live TV
+                // channel list may be dashed. Canonicalize every GUID shape to lowercase
+                // "D" so the pattern check, the membership check and the saved value agree.
+                if (/^[0-9a-f]{32}$/i.test(id)) {
+                    id = id.slice(0, 8) + '-' + id.slice(8, 12) + '-' + id.slice(12, 16) + '-' + id.slice(16, 20) + '-' + id.slice(20);
+                }
+                if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+                    id = id.toLowerCase();
+                }
                 return id;
             }
 
             function containsChannel(channelId) {
-                var wanted = channelId.toLowerCase();
+                var wanted = normalizeChannelId(channelId).toLowerCase();
                 for (var i = 0; i < channelList.length; i++) {
-                    if (String(channelList[i].Id).toLowerCase() === wanted) {
+                    if (normalizeChannelId(channelList[i].Id).toLowerCase() === wanted) {
                         return true;
                     }
                 }
@@ -250,9 +261,11 @@
 
             function mappingRow(mapping) {
                 mapping = mapping || {};
-                var tvgId = mapping.TvgId !== undefined ? mapping.TvgId : '';
-                var channelId = mapping.ChannelId !== undefined ? mapping.ChannelId : '';
-                var guideId = mapping.GuideChannelId !== undefined ? mapping.GuideChannelId : '';
+                var tvgId = mapping.TvgId !== undefined && mapping.TvgId !== null ? mapping.TvgId : '';
+                var channelId = mapping.ChannelId !== undefined && mapping.ChannelId !== null ? mapping.ChannelId : '';
+                // GuideChannelId is nullable: String(null) would render the literal text "null"
+                // into the input and save it back as a string.
+                var guideId = mapping.GuideChannelId !== undefined && mapping.GuideChannelId !== null ? mapping.GuideChannelId : '';
                 return '<tr>' +
                     '<td><input is="emby-input" type="text" class="mapTvgId" label="Playlist channel (tvg-id):" value="' + escapeHtml(tvgId) + '" /></td>' +
                     '<td><select class="mapChannel" aria-label="Jellyfin Live TV channel">' + channelOptionHtml(channelId) + '</select></td>' +
