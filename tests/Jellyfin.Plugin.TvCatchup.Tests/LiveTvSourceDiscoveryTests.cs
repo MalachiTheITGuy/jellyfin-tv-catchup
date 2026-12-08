@@ -236,6 +236,55 @@ public sealed class LiveTvSourceDiscoveryTests
         Assert.Contains(result.Diagnostics, step => step.Contains("using the first", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task DiscoverAsync_RecordsCrossOriginArchiveOrigin()
+    {
+        var crossOriginPlaylist = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="bbc.one" catchup="default" catchup-days="7" catchup-source="https://archive.example/archive.ts?utc={utc}&duration={duration}",BBC One
+            http://live.example/bbc-one.m3u8
+            """;
+
+        var result = await LiveTvSourceDiscovery.DiscoverAsync(
+            Options(guide: Guide()),
+            (_, _, _) => Fetch(crossOriginPlaylist),
+            NoChannels(),
+            NoCache,
+            NullLogger.Instance,
+            CancellationToken.None);
+
+        // The playlist is on http://live.example but the archive URLs live on
+        // https://archive.example: the source records that origin so the strict reader
+        // at refresh time does not reject every channel.
+        var source = Assert.Single(result.Sources);
+        Assert.Equal("https://archive.example", source.ArchiveOrigin);
+        Assert.Contains(
+            result.Diagnostics,
+            step => step.Contains("records https://archive.example as its archive origin", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_LeavesSameOriginArchiveOriginUnset()
+    {
+        var sameOriginPlaylist = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="bbc.one" catchup="default" catchup-days="7" catchup-source="http://live.test/archive.ts?utc={utc}&duration={duration}",BBC One
+            http://live.example/bbc-one.m3u8
+            """;
+
+        var result = await LiveTvSourceDiscovery.DiscoverAsync(
+            Options(guide: Guide()),
+            (_, _, _) => Fetch(sameOriginPlaylist),
+            NoChannels(),
+            NoCache,
+            NullLogger.Instance,
+            CancellationToken.None);
+
+        var source = Assert.Single(result.Sources);
+        Assert.Null(source.ArchiveOrigin);
+        Assert.DoesNotContain(result.Diagnostics, step => step.Contains("archive origin", StringComparison.Ordinal));
+    }
+
     private static string ExternalId(string tunerUrl, string streamUrl)
     {
         return "m3u_" + tunerUrl.GetMD5().ToString("N", CultureInfo.InvariantCulture) +

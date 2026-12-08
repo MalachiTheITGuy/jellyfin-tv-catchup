@@ -126,7 +126,40 @@ internal static partial class CatchupPlaylist
             return;
         }
 
-        entries[id] = new PlaylistMappingEntry(streamUrl, attributes.ContainsKey("catchup"));
+        entries[id] = new PlaylistMappingEntry(
+            streamUrl,
+            attributes.ContainsKey("catchup"),
+            ArchiveOriginOf(attributes));
+    }
+
+    /// <summary>
+    /// The bare origin (scheme, host, port) a channel's <c>catchup-source</c> template points at,
+    /// or null when the template is relative or absent. Discovery uses it to record a source's
+    /// archive origin so the strict <see cref="Read"/> pass does not silently reject every
+    /// channel of a provider that serves catch-up URLs from a different host than the playlist.
+    /// </summary>
+    private static string? ArchiveOriginOf(Dictionary<string, string> attributes)
+    {
+        if (!attributes.TryGetValue("catchup-source", out var template))
+        {
+            return null;
+        }
+
+        var schemeEnd = template.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0)
+        {
+            return null;
+        }
+
+        var afterScheme = template.AsSpan(schemeEnd + 3);
+        var authorityEnd = afterScheme.IndexOfAny('/', '?');
+        var authority = (authorityEnd < 0 ? afterScheme : afterScheme[..authorityEnd]).ToString();
+        if (authority.Length == 0 || authority.IndexOfAny(['{', '}', '\\', '@']) >= 0)
+        {
+            return null;
+        }
+
+        return string.Concat(template.AsSpan(0, schemeEnd + 3), authority);
     }
 
     private static void AddChannel(
@@ -280,4 +313,4 @@ internal static partial class CatchupPlaylist
 
 internal sealed record PlaylistChannel(string SourceTemplate, int CatchupDays, string StreamUrl);
 
-internal sealed record PlaylistMappingEntry(string StreamUrl, bool HasCatchup);
+internal sealed record PlaylistMappingEntry(string StreamUrl, bool HasCatchup, string? ArchiveOrigin = null);

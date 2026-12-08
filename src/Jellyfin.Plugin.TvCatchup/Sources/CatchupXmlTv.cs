@@ -11,7 +11,7 @@ internal static class CatchupXmlTv
         "yyyyMMddHHmmss zzz", "yyyyMMddHHmm zzz", "yyyyMMddHHmmss", "yyyyMMddHHmm"
     ];
 
-    public static async Task<IReadOnlyList<XmlTvProgramme>> ReadAsync(
+    public static async Task<XmlTvReadResult> ReadAsync(
         Stream stream,
         IReadOnlySet<string> channelIds,
         CancellationToken cancellationToken)
@@ -30,11 +30,26 @@ internal static class CatchupXmlTv
         }
 
         var programmes = new List<XmlTvProgramme>();
+        var offeredIds = new List<string>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
         var ns = root.Name.Namespace;
+        foreach (var element in root.Elements(ns + "channel"))
+        {
+            if ((string?)element.Attribute("id") is { Length: > 0 } id && seenIds.Add(id))
+            {
+                offeredIds.Add(id);
+            }
+        }
+
         foreach (var element in root.Elements(ns + "programme"))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var id = (string?)element.Attribute("channel");
+            if (id is not null && seenIds.Add(id))
+            {
+                offeredIds.Add(id);
+            }
+
             var name = element.Element(ns + "title")?.Value.Trim();
             if (id is null || !channelIds.Contains(id) || string.IsNullOrEmpty(name)
                 || !TryReadTime((string?)element.Attribute("start"), out var start)
@@ -47,7 +62,7 @@ internal static class CatchupXmlTv
             programmes.Add(new XmlTvProgramme(id, name, element.Element(ns + "desc")?.Value.Trim(), start, end));
         }
 
-        return programmes;
+        return new XmlTvReadResult(programmes, offeredIds);
     }
 
     private static bool TryReadTime(string? text, out DateTimeOffset time)
@@ -72,6 +87,14 @@ internal static class CatchupXmlTv
         return false;
     }
 }
+
+/// <summary>
+/// Parsed programmes plus every channel id the document actually offers, so a refresh can say
+/// which ids the guide has when none of them match the mapped tvg-ids.
+/// </summary>
+internal sealed record XmlTvReadResult(
+    IReadOnlyList<XmlTvProgramme> Programmes,
+    IReadOnlyList<string> ChannelIds);
 
 internal sealed record XmlTvProgramme(
     string ChannelId,

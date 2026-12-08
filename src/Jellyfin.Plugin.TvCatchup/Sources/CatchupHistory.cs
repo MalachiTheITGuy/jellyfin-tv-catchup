@@ -37,7 +37,30 @@ public sealed class CatchupHistory(
         try
         {
             using var client = clients.CreateClient(HttpClientName);
-            foreach (var source in CatchupSources.Read(GetEffectiveConfiguration(configuration)))
+            var effective = GetEffectiveConfiguration(configuration);
+            var drops = new List<string>();
+            var sources = CatchupSources.Read(effective, drops.Add).ToArray();
+            foreach (var reason in drops)
+            {
+                logger.LogWarning("Catch-up refresh skipped {Reason}", reason);
+            }
+
+            if (sources.Length == 0)
+            {
+                if (drops.Count > 0)
+                {
+                    logger.LogWarning(
+                        "Catch-up refresh: none of the {Configured} configured sources are readable ({Dropped} skipped — see the warnings above)",
+                        effective.Sources.Length,
+                        drops.Count);
+                }
+                else
+                {
+                    logger.LogDebug("Catch-up refresh: no catch-up sources are configured yet");
+                }
+            }
+
+            foreach (var source in sources)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -133,21 +156,55 @@ public sealed class CatchupHistory(
         using var playlistResponse = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         EnsureFullResponse(playlistResponse);
         await playlistResponse.Content.LoadIntoBufferAsync(MaxPlaylistBytes, cancellationToken);
-        var playlist = CatchupPlaylist.Read(await playlistResponse.Content.ReadAsStringAsync(cancellationToken), source.Playlist, source.ArchiveOrigin);
+        var rejections = new Dictionary<string, int>(StringComparer.Ordinal);
+        var playlist = CatchupPlaylist.Read(
+            await playlistResponse.Content.ReadAsStringAsync(cancellationToken),
+            source.Playlist,
+            source.ArchiveOrigin,
+            reason => rejections[reason] = rejections.GetValueOrDefault(reason) + 1);
         var mappedChannels = source.Mappings.Keys.Where(playlist.ContainsKey).ToHashSet(StringComparer.Ordinal);
+        if (mappedChannels.Count == 0)
+        {
+            // The single most important diagnostic in the refresh: mappings exist but the strict
+            // reader accepted none of them, which yields an empty snapshot and a mirror that
+            // never fires. Name the rejection reasons so the fix is visible without a debugger.
+            var breakdown = rejections.Count > 0
+                ? string.Join(", ", rejections.OrderByDescending(pair => pair.Value).Select(pair => $"{pair.Key}={pair.Value}"))
+                : "the playlist's tvg-ids do not contain any mapped tvg-id";
+            logger.LogWarning(
+                "Catch-up refresh {Source}: the playlist reader accepted 0 of {Mapped} mapped channels ({Breakdown})",
+                source.Id,
+                source.Mappings.Count,
+                breakdown);
+        }
 
         using var guideResponse = await client.GetAsync(source.Guide, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         EnsureFullResponse(guideResponse);
         await using var guideStream = await guideResponse.Content.ReadAsStreamAsync(cancellationToken);
-        var guideMappings = mappedChannels.ToLookup(id => source.GuideIds.GetValueOrDefault(id, id), StringComparer.Ordinal);
-        var guideIds = guideMappings.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        var guideMappings = mappedChannels.ToLookup(id => source.GuideIds.GetValueOrDefault(id, id), StringComparer.OrdinalIgnoreCase);
+        var guideIds = guideMappings.Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var extension = Path.GetExtension(source.Guide.AbsolutePath);
         var gzip = extension.Equals(".gz", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".gzip", StringComparison.OrdinalIgnoreCase)
             || guideResponse.Content.Headers.ContentEncoding.Contains("gzip", StringComparer.OrdinalIgnoreCase)
             || guideResponse.Content.Headers.ContentType?.MediaType is "application/gzip" or "application/x-gzip";
         await using var decompressed = gzip ? new GZipStream(guideStream, CompressionMode.Decompress, leaveOpen: true) : null;
-        var entries = await CatchupXmlTv.ReadAsync(decompressed ?? guideStream, guideIds, cancellationToken);
+        var read = await CatchupXmlTv.ReadAsync(decompressed ?? guideStream, guideIds, cancellationToken);
+        var entries = read.Programmes;
+        if (entries.Count == 0 && mappedChannels.Count > 0)
+        {
+            // Mappings exist and the playlist parsed, but no XMLTV channel id matched: the
+            // guide and the playlist disagree on channel ids (set a guide channel id per row
+            // in the settings, or point the guide at the matching provider feed). The offered
+            // ids are exactly what such an override would have to name.
+            logger.LogWarning(
+                "Catch-up refresh {Source}: the guide matched 0 of {Mapped} mapped channels (expected ids like {Expected}; the XMLTV offers {Offered} channel ids such as {Actual})",
+                source.Id,
+                mappedChannels.Count,
+                string.Join(", ", guideIds.Take(3)),
+                read.ChannelIds.Count,
+                read.ChannelIds.Count == 0 ? "none" : string.Join(", ", read.ChannelIds.Take(3)));
+        }
 
         var now = clock.GetUtcNow();
         var channels = mappedChannels.ToDictionary(tvgId => source.Mappings[tvgId], tvgId => playlist[tvgId]);
@@ -180,6 +237,16 @@ public sealed class CatchupHistory(
             }
         }
 
+        var rejectionNote = rejections.Count == 0
+            ? string.Empty
+            : " (playlist rejections: " + string.Join(", ", rejections.OrderByDescending(pair => pair.Value).Select(pair => $"{pair.Key}={pair.Value}")) + ")";
+        logger.LogInformation(
+            "Catch-up refresh {Source}: {Mapped} mapped channels, {Guide} guide programmes, {Retained} snapshot programmes{Rejections}",
+            source.Id,
+            mappedChannels.Count,
+            entries.Count,
+            programmes.Count,
+            rejectionNote);
         return new SourceSnapshot(source.Fingerprint, programmes.Values.ToArray());
     }
 
