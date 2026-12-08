@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.2.5.0",
+        "changelog": "Detect a playlist that carries no catch-up metadata before the refresh mirrors nothing (#13)",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/MalachiTheITGuy/jellyfin-tv-catchup/releases/download/v1.2.5/jellyfin-iptv-catchup-1.2.5.zip",
+        "checksum": "f4ad4b39939156f805fc3e1e6922a92c",
+        "timestamp": "2026-12-08T22:10:07+00:00"
+      },
+      {
         "version": "1.2.4.0",
         "changelog": "Make the mirror pipeline observable and fix silent empty refreshes (#11)",
         "targetAbi": "12.4.0.0",
