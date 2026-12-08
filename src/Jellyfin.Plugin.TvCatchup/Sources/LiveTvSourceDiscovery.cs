@@ -18,127 +18,295 @@ public sealed class LiveTvSourceDiscovery(
     IHttpClientFactory clients,
     ILogger<LiveTvSourceDiscovery> logger)
 {
-    public async Task<CatchupConfiguration?> DetectAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads the Live TV tuner configuration and returns the catch-up sources it implies,
+    /// together with the discovery steps (diagnostics) that explain every gate the detection
+    /// passed or failed. Nothing is persisted here; the settings page saves the preview.
+    /// </summary>
+    public async Task<CatchupDetectionResult> DetectAsync(CancellationToken cancellationToken)
     {
         var options = configuration.GetConfiguration<LiveTvOptions>("livetv");
         var channels = library.GetItemList(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.LiveTvChannel] })
             .OfType<LiveTvChannel>()
             .Where(channel => !string.IsNullOrEmpty(channel.ExternalId))
-            .ToLookup(channel => channel.ExternalId, StringComparer.OrdinalIgnoreCase);
-        var sources = new List<CatchupSourceConfiguration>();
-        var failed = false;
+            .ToLookup(channel => channel.ExternalId, channel => channel.Id, StringComparer.OrdinalIgnoreCase);
         using var client = clients.CreateClient(CatchupHistory.HttpClientName);
-        var tuners = options.TunerHosts.Where(tuner => string.Equals(tuner.Type, "m3u", StringComparison.OrdinalIgnoreCase)).ToArray();
-        logger.LogInformation("Catch-up discovery found {TunerCount} M3U tuners and {ChannelCount} indexed Live TV channel IDs.",
-            tuners.Length, channels.Count);
-        for (var ordinal = 0; ordinal < tuners.Length; ordinal++)
+        return await DiscoverAsync(
+            options,
+            (address, userAgent, token) => FetchPlaylistAsync(client, address, userAgent, token),
+            channels,
+            tunerId => ReadCachedChannelIdsAsync(tunerId, cancellationToken),
+            logger,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Discovery core. The playlist is supplied through a delegate so the gate chain (tuner
+    /// URL, guide assignment, fetch, parse, channel matching) runs against canned data in
+    /// unit tests. Every skipped tuner appends a human-readable step, so a failed auto-detect
+    /// reports which gate found nothing instead of a generic "no sources" message.
+    /// </summary>
+    internal static async Task<CatchupDetectionResult> DiscoverAsync(
+        LiveTvOptions? options,
+        Func<Uri, string?, CancellationToken, Task<string>> fetchPlaylist,
+        ILookup<string, Guid> channelsByExternalId,
+        Func<string, Task<IReadOnlyDictionary<string, string>>> readChannelCache,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var steps = new List<string>();
+        var sources = new List<CatchupSourceConfiguration>();
+        if (options is null)
         {
-            var tuner = tuners[ordinal];
-            var number = ordinal + 1;
-            if (!SourceAddress.TryParse(tuner.Url, out var playlist))
-            {
-                logger.LogInformation("Catch-up tuner {TunerNumber}: expected an HTTP or HTTPS M3U URL.", number);
-                continue;
-            }
-
-            var guides = options.ListingProviders.Where(guide =>
-                string.Equals(guide.Type, "xmltv", StringComparison.OrdinalIgnoreCase)
-                && (guide.EnableAllTuners || guide.EnabledTuners.Contains(tuner.Id, StringComparer.OrdinalIgnoreCase))
-                && SourceAddress.TryParse(guide.Path, out _)).ToArray();
-            if (guides.Length != 1)
-            {
-                logger.LogInformation("Catch-up tuner {TunerNumber}: found {GuideCount} assigned HTTP or HTTPS XMLTV guides; expected one.", number, guides.Length);
-                continue;
-            }
-
-            try
-            {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(30));
-                using var request = new HttpRequestMessage(HttpMethod.Get, playlist);
-                if (!string.IsNullOrWhiteSpace(tuner.UserAgent))
-                {
-                    request.Headers.UserAgent.TryParseAdd(tuner.UserAgent);
-                }
-
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                await response.Content.LoadIntoBufferAsync(8 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
-                var rejections = new Dictionary<string, int>(StringComparer.Ordinal);
-                var entries = CatchupPlaylist.Read(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false), playlist, playlist,
-                    reason => rejections[reason] = rejections.GetValueOrDefault(reason) + 1);
-                // Jellyfin 12.4 derives the M3U external ID from both the tuner URL and the stream URL.
-                var prefix = "m3u_" + tuner.Url.GetMD5().ToString("N", CultureInfo.InvariantCulture);
-                var mappings = new List<CatchupChannelMapping>();
-                var cacheMatches = 0;
-                ILookup<string, CachedTunerChannel>? cachedChannels = null;
-                foreach (var (tvgId, entry) in entries)
-                {
-                    var externalId = prefix + entry.StreamUrl.GetMD5().ToString("N", CultureInfo.InvariantCulture);
-                    var matches = channels[externalId].Take(2).ToArray();
-                    if (matches.Length == 0 && Uri.TryCreate(playlist, entry.StreamUrl, out var absolute))
-                    {
-                        externalId = prefix + absolute.AbsoluteUri.GetMD5().ToString("N", CultureInfo.InvariantCulture);
-                        matches = channels[externalId].Take(2).ToArray();
-                    }
-
-                    if (matches.Length == 0)
-                    {
-                        cachedChannels ??= await ReadCachedChannelsAsync(tuner.Id, timeout.Token).ConfigureAwait(false);
-                        var cachedMatches = cachedChannels[tvgId].Take(2).ToArray();
-                        if (cachedMatches.Length == 1)
-                        {
-                            externalId = cachedMatches[0].Id;
-                            matches = channels[externalId].Take(2).ToArray();
-                            if (matches.Length == 1)
-                            {
-                                cacheMatches++;
-                            }
-                        }
-                    }
-
-                    if (matches.Length == 1)
-                    {
-                        var overrides = guides[0].ChannelMappings;
-                        var guideId = overrides.FirstOrDefault(mapping => string.Equals(mapping.Name, externalId, StringComparison.OrdinalIgnoreCase))?.Value
-                            ?? overrides.FirstOrDefault(mapping => string.Equals(mapping.Name, tvgId, StringComparison.OrdinalIgnoreCase))?.Value;
-                        mappings.Add(new CatchupChannelMapping { TvgId = tvgId, ChannelId = matches[0].Id, GuideChannelId = guideId });
-                    }
-                }
-
-                logger.LogInformation(
-                    "Catch-up tuner {TunerNumber}: {SupportedCount} supported playlist entries, {MappedCount} matched to Jellyfin ({CacheMatches} via tuner cache), skipped: {Reasons}.",
-                    number, entries.Count, mappings.Count, cacheMatches, rejections.Count == 0 ? "none" :
-                    string.Join(", ", rejections.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key}={pair.Value}")));
-
-                if (mappings.Count > 0)
-                {
-                    sources.Add(new CatchupSourceConfiguration
-                    {
-                        Id = "livetv-" + tuner.Id,
-                        PlaylistUrl = tuner.Url,
-                        PlaylistUserAgent = tuner.UserAgent,
-                        GuideUrl = guides[0].Path,
-                        ChannelMappings = mappings.ToArray()
-                    });
-                }
-            }
-            catch (Exception failure) when (!cancellationToken.IsCancellationRequested
-                && failure is IOException or InvalidDataException or HttpRequestException or OperationCanceledException)
-            {
-                failed = true;
-                logger.LogWarning("Catch-up could not read existing M3U tuner {TunerNumber} ({ErrorType}).", number, failure.GetType().Name);
-            }
+            steps.Add("Live TV settings could not be read.");
+            return new CatchupDetectionResult([], [.. steps]);
         }
 
-        if (failed)
+        var tuners = (options.TunerHosts ?? [])
+            .Where(tuner => tuner is not null && string.Equals(tuner.Type, "m3u", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        logger.LogInformation("Catch-up discovery found {TunerCount} M3U tuners and {ChannelCount} indexed Live TV channel IDs.",
+            tuners.Length, channelsByExternalId.Count);
+        if (tuners.Length == 0)
         {
-            return null;
+            steps.Add("Live TV settings contain no M3U tuner.");
+        }
+
+        for (var ordinal = 0; ordinal < tuners.Length; ordinal++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var number = ordinal + 1;
+            var tuner = tuners[ordinal];
+
+            if (!SourceAddress.TryParse(tuner.Url, out var playlist))
+            {
+                steps.Add($"tuner {number}: the playlist URL is not an HTTP or HTTPS URL without embedded credentials ({tuner.Url}).");
+                continue;
+            }
+
+            var xmltv = (options.ListingProviders ?? [])
+                .Where(guide => guide is not null && string.Equals(guide.Type, "xmltv", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (xmltv.Length == 0)
+            {
+                steps.Add($"tuner {number}: no XMLTV guide provider is configured in Live TV settings.");
+                continue;
+            }
+
+            var assigned = xmltv
+                .Where(guide => guide.EnableAllTuners || guide.EnabledTuners?.Contains(tuner.Id, StringComparer.OrdinalIgnoreCase) == true)
+                .ToArray();
+            if (assigned.Length == 0)
+            {
+                steps.Add($"tuner {number}: an XMLTV guide exists but is not enabled for this tuner (enable it for all tuners, or select this tuner).");
+                continue;
+            }
+
+            var usable = assigned.Where(guide => SourceAddress.TryParse(guide.Path, out _)).ToArray();
+            if (usable.Length == 0)
+            {
+                steps.Add($"tuner {number}: the XMLTV guide path is a local file — this plugin needs an HTTP(S) XMLTV URL in Live TV settings.");
+                continue;
+            }
+
+            if (usable.Length > 1)
+            {
+                steps.Add($"tuner {number}: {usable.Length} XMLTV guides are assigned to this tuner — using the first ({usable[0].Path}).");
+            }
+
+            var guide = usable[0];
+            string playlistText;
+            try
+            {
+                playlistText = await fetchPlaylist(playlist, tuner.UserAgent, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception failure)
+            {
+                steps.Add($"tuner {number}: the playlist could not be fetched ({Describe(failure)}).");
+                logger.LogWarning("Catch-up tuner {TunerNumber}: playlist fetch failed ({ErrorType}).", number, failure.GetType().Name);
+                continue;
+            }
+
+            Dictionary<string, PlaylistMappingEntry> entries;
+            var rejections = new Dictionary<string, int>(StringComparer.Ordinal);
+            try
+            {
+                entries = CatchupPlaylist.ReadEntries(
+                    playlistText,
+                    reason => rejections[reason] = rejections.GetValueOrDefault(reason) + 1);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception failure) when (failure is InvalidDataException or IOException)
+            {
+                steps.Add($"tuner {number}: the playlist could not be parsed ({failure.Message}).");
+                logger.LogWarning("Catch-up tuner {TunerNumber}: playlist parse failed ({ErrorType}).", number, failure.GetType().Name);
+                continue;
+            }
+
+            var catchupCount = entries.Values.Count(entry => entry.HasCatchup);
+            var readStep = $"tuner {number}: playlist read — {entries.Count} mappable entries, {catchupCount} carrying catchup metadata";
+            if (rejections.Count > 0)
+            {
+                readStep += "; skipped " + string.Join(", ", rejections
+                    .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => $"{pair.Key}={pair.Value}"));
+            }
+
+            steps.Add(readStep + ".");
+
+            var cache = await readChannelCache(tuner.Id).ConfigureAwait(false);
+            var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (guide.ChannelMappings is not null)
+            {
+                foreach (var mapping in guide.ChannelMappings)
+                {
+                    if (!string.IsNullOrEmpty(mapping.Name) && !overrides.ContainsKey(mapping.Name))
+                    {
+                        overrides[mapping.Name] = mapping.Value;
+                    }
+                }
+            }
+
+            var match = MatchChannels(
+                entries,
+                playlist,
+                "m3u_" + tuner.Url.GetMD5().ToString("N", CultureInfo.InvariantCulture),
+                channelsByExternalId,
+                cache,
+                overrides);
+            steps.Add($"tuner {number}: {match.Mapped} of {entries.Count} entries matched to indexed Jellyfin channels " +
+                $"(direct {match.Direct}, via tuner cache {match.Cached}, duplicate channel items {match.Duplicates}).");
+            if (entries.Count > 0 && match.Mapped == 0)
+            {
+                steps.Add($"tuner {number}: no playlist entry matched an indexed channel — run Live TV → Refresh guide so the " +
+                    "channels are indexed, then use the source below to map channels manually.");
+            }
+
+            sources.Add(new CatchupSourceConfiguration
+            {
+                Id = "livetv-" + tuner.Id,
+                PlaylistUrl = tuner.Url,
+                PlaylistUserAgent = tuner.UserAgent,
+                GuideUrl = guide.Path,
+                ChannelMappings = match.Mappings
+            });
         }
 
         logger.LogInformation("Catch-up detected {SourceCount} existing Live TV sources and {ChannelCount} archive channels.",
             sources.Count, sources.Sum(source => source.ChannelMappings.Length));
-        return new CatchupConfiguration { Sources = sources.ToArray() };
+        return new CatchupDetectionResult(sources.ToArray(), [.. steps]);
+    }
+
+    /// <summary>
+    /// Matches playlist entries to indexed Live TV channels: by Jellyfin 12.4's external ID
+    /// (m3u_ + tuner URL hash + stream URL hash), by the absolutized stream URL, and finally
+    /// through Jellyfin's tuner channel cache (tvg-id → external ID). Mapping rows keep the
+    /// first match and count duplicates instead of dropping the entry.
+    /// </summary>
+    private static MatchStats MatchChannels(
+        IReadOnlyDictionary<string, PlaylistMappingEntry> entries,
+        Uri playlistAddress,
+        string prefix,
+        ILookup<string, Guid> channelsByExternalId,
+        IReadOnlyDictionary<string, string> cachedExternalIds,
+        IReadOnlyDictionary<string, string> guideOverrides)
+    {
+        var mappings = new List<CatchupChannelMapping>();
+        var direct = 0;
+        var cached = 0;
+        var duplicates = 0;
+        foreach (var (tvgId, entry) in entries)
+        {
+            var externalId = prefix + entry.StreamUrl.GetMD5().ToString("N", CultureInfo.InvariantCulture);
+            var matches = channelsByExternalId[externalId].Take(2).ToArray();
+            if (matches.Length == 0 && Uri.TryCreate(playlistAddress, entry.StreamUrl, out var absolute))
+            {
+                externalId = prefix + absolute.AbsoluteUri.GetMD5().ToString("N", CultureInfo.InvariantCulture);
+                matches = channelsByExternalId[externalId].Take(2).ToArray();
+            }
+
+            var viaCache = false;
+            if (matches.Length == 0 && cachedExternalIds.TryGetValue(tvgId, out var cachedId))
+            {
+                var byCache = channelsByExternalId[cachedId].Take(2).ToArray();
+                if (byCache.Length > 0)
+                {
+                    matches = byCache;
+                    externalId = cachedId;
+                    viaCache = true;
+                }
+            }
+
+            if (matches.Length == 0)
+            {
+                continue;
+            }
+
+            if (viaCache)
+            {
+                cached++;
+            }
+            else
+            {
+                direct++;
+            }
+
+            if (matches.Length > 1)
+            {
+                duplicates++;
+            }
+
+            if (!guideOverrides.TryGetValue(externalId, out var guideId))
+            {
+                guideOverrides.TryGetValue(tvgId, out guideId);
+            }
+
+            mappings.Add(new CatchupChannelMapping { TvgId = tvgId, ChannelId = matches[0], GuideChannelId = guideId });
+        }
+
+        return new MatchStats(mappings.ToArray(), direct, cached, duplicates);
+    }
+
+    private static string Describe(Exception failure) => failure switch
+    {
+        HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
+        TaskCanceledException => "timed out",
+        _ => failure.GetType().Name
+    };
+
+    private static async Task<string> FetchPlaylistAsync(HttpClient client, Uri address, string? userAgent, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        if (!string.IsNullOrWhiteSpace(userAgent))
+        {
+            request.Headers.UserAgent.TryParseAdd(userAgent);
+        }
+
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(8 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
+        return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>> ReadCachedChannelIdsAsync(string tunerId, CancellationToken cancellationToken)
+    {
+        var cache = await ReadCachedChannelsAsync(tunerId, cancellationToken).ConfigureAwait(false);
+        var externalIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var group in cache)
+        {
+            externalIds[group.Key] = group.First().Id;
+        }
+
+        return externalIds;
     }
 
     private async Task<ILookup<string, CachedTunerChannel>> ReadCachedChannelsAsync(
@@ -172,6 +340,11 @@ public sealed class LiveTvSourceDiscovery(
             .Where(channel => channel is not null && string.Equals(channel.TunerHostId, tunerId, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrEmpty(channel.Id) && !string.IsNullOrEmpty(channel.TunerChannelId))
             .ToLookup(channel => channel.TunerChannelId, StringComparer.Ordinal);
+    }
+
+    private sealed record MatchStats(CatchupChannelMapping[] Mappings, int Direct, int Cached, int Duplicates)
+    {
+        public int Mapped => Direct + Cached;
     }
 
     private sealed record CachedTunerChannel(string Id, string TunerChannelId, string TunerHostId);

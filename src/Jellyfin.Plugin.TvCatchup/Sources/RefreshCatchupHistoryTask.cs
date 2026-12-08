@@ -16,10 +16,13 @@ public sealed class RefreshCatchupHistoryTask(CatchupHistory history, LiveTvSour
     {
         if (Plugin.Instance is { } plugin)
         {
-            if (plugin.Configuration.Sources.Length == 0
-                && await discovery.DetectAsync(cancellationToken).ConfigureAwait(false) is { } detected)
+            if (plugin.Configuration.Sources.Length == 0)
             {
-                history.UseDetectedSources(detected);
+                var detected = await discovery.DetectAsync(cancellationToken).ConfigureAwait(false);
+                if (detected.Sources.Length > 0)
+                {
+                    history.UseDetectedSources(new CatchupConfiguration { Sources = detected.Sources });
+                }
             }
 
             await history.RefreshAsync(plugin.Configuration, cancellationToken);
