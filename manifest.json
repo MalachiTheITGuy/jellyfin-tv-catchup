@@ -8,6 +8,14 @@
     "category": "Live TV",
     "versions": [
       {
+        "version": "1.2.4.0",
+        "changelog": "Make the mirror pipeline observable and fix silent empty refreshes (#11)",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/MalachiTheITGuy/jellyfin-tv-catchup/releases/download/v1.2.4/jellyfin-iptv-catchup-1.2.4.zip",
+        "checksum": "f8c3ef1d7ee048b69a87ba4b95c05997",
+        "timestamp": "2026-12-08T21:29:46+00:00"
+      },
+      {
         "version": "1.2.3.0",
         "changelog": "Canonicalize dashless channel IDs before validation (1.2.3) (#9)",
         "targetAbi": "12.4.0.0",
