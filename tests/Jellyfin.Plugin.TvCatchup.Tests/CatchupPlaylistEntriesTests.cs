@@ -23,6 +23,22 @@ public sealed class CatchupPlaylistEntriesTests
         Assert.Equal("bbc.one", entry.Key);
         Assert.Equal("http://live.test/bbc-one.m3u8", entry.Value.StreamUrl);
         Assert.True(entry.Value.HasCatchup);
+        Assert.False(entry.Value.HasTimeshift);
+    }
+
+    [Fact]
+    public void ReadEntries_RecordsTimeshiftFlagForTimeshiftOnlyChannels()
+    {
+        // The strict reader accepts timeshift entries without a catchup attribute, so the
+        // detection capability count must see them too (issue #12).
+        var playlist = "#EXTM3U\n" +
+            "#EXTINF:-1 tvg-id=\"bbc.one\" timeshift=\"2\",BBC One\n" +
+            "http://live.test/bbc-one.m3u8\n";
+
+        var entry = Assert.Single(CatchupPlaylist.ReadEntries(playlist));
+
+        Assert.False(entry.Value.HasCatchup);
+        Assert.True(entry.Value.HasTimeshift);
     }
 
     [Fact]

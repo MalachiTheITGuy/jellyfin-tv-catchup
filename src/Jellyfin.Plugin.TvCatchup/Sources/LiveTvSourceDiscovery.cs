@@ -150,8 +150,10 @@ public sealed class LiveTvSourceDiscovery(
                 continue;
             }
 
-            var catchupCount = entries.Values.Count(entry => entry.HasCatchup);
-            var readStep = $"tuner {number}: playlist read — {entries.Count} mappable entries, {catchupCount} carrying catchup metadata";
+            // Only catchup/timeshift entries survive the strict reader at refresh time, so the
+            // capability count must match its two accepted forms, not just the catchup attribute.
+            var catchupCount = entries.Values.Count(entry => entry.HasCatchup || entry.HasTimeshift);
+            var readStep = $"tuner {number}: playlist read — {entries.Count} mappable entries, {catchupCount} carrying catch-up metadata (catchup/timeshift)";
             if (rejections.Count > 0)
             {
                 readStep += "; skipped " + string.Join(", ", rejections
@@ -160,6 +162,19 @@ public sealed class LiveTvSourceDiscovery(
             }
 
             steps.Add(readStep + ".");
+
+            // A playlist without catch-up metadata refreshes to an empty snapshot and the mirror
+            // never fires — say so here, where the user is already looking, instead of letting the
+            // mapping summary below read as healthy (issue #12).
+            if (entries.Count > 0 && catchupCount == 0)
+            {
+                steps.Add($"tuner {number}: NO channel carries catch-up metadata (catchup/timeshift) — " +
+                    "Refresh IPTV catch-up history will reject every channel and mirror nothing; " +
+                    "this playlist cannot serve catch-up as-is.");
+                logger.LogWarning(
+                    "Catch-up tuner {TunerNumber}: playlist carries no catch-up metadata ({Entries} mappable entries) — the strict refresh will reject every channel.",
+                    number, entries.Count);
+            }
 
             // Providers whose catch-up URLs live on a different host than the playlist would be
             // rejected channel-by-channel by the strict reader at refresh time. Recording the
@@ -211,7 +226,9 @@ public sealed class LiveTvSourceDiscovery(
             });
         }
 
-        logger.LogInformation("Catch-up detected {SourceCount} existing Live TV sources and {ChannelCount} archive channels.",
+        // "channel mappings" — the count is the mapping rows, not catch-up capability; calling
+        // them archive channels made a metadata-less playlist read as fully healthy (issue #12).
+        logger.LogInformation("Catch-up detected {SourceCount} existing Live TV sources and {ChannelCount} channel mappings.",
             sources.Count, sources.Sum(source => source.ChannelMappings.Length));
         return new CatchupDetectionResult(sources.ToArray(), [.. steps]);
     }
