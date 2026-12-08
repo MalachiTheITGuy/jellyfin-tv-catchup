@@ -129,7 +129,8 @@ internal static partial class CatchupPlaylist
         entries[id] = new PlaylistMappingEntry(
             streamUrl,
             attributes.ContainsKey("catchup"),
-            ArchiveOriginOf(attributes));
+            ArchiveOriginOf(attributes),
+            attributes.ContainsKey("timeshift"));
     }
 
     /// <summary>
@@ -313,4 +314,4 @@ internal static partial class CatchupPlaylist
 
 internal sealed record PlaylistChannel(string SourceTemplate, int CatchupDays, string StreamUrl);
 
-internal sealed record PlaylistMappingEntry(string StreamUrl, bool HasCatchup, string? ArchiveOrigin = null);
+internal sealed record PlaylistMappingEntry(string StreamUrl, bool HasCatchup, string? ArchiveOrigin = null, bool HasTimeshift = false);

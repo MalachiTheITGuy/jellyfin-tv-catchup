@@ -3,6 +3,7 @@ using Jellyfin.Plugin.TvCatchup.Sources;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Model.LiveTv;
 using Xunit;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Jellyfin.Plugin.TvCatchup.Tests;
@@ -96,6 +97,78 @@ public sealed class LiveTvSourceDiscoveryTests
         Assert.Equal("bbc.one", mapping.TvgId);
         Assert.Equal(channelId, mapping.ChannelId);
         Assert.Contains(result.Diagnostics, step => step.Contains("1 of 1 entries matched", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_WarnsWhenPlaylistCarriesNoCatchupMetadata()
+    {
+        // The live report behind issue #12: 784 mappings over a playlist with zero catch-up
+        // attributes — detection must say the refresh will mirror nothing, not look healthy.
+        var playlist = "#EXTM3U\n" +
+            "#EXTINF:-1 tvg-id=\"bbc.one\",BBC One\n" +
+            "http://live.test/bbc-one.m3u8\n";
+        var externalId = ExternalId(TunerUrl, "http://live.test/bbc-one.m3u8");
+        var channels = new[] { new { ExternalId = externalId, Id = Guid.NewGuid() } }
+            .ToLookup(channel => channel.ExternalId, channel => channel.Id, StringComparer.OrdinalIgnoreCase);
+        var logger = new RecordingLogger<LiveTvSourceDiscovery>();
+
+        var result = await LiveTvSourceDiscovery.DiscoverAsync(
+            Options(guide: Guide()),
+            (address, userAgent, _) => Fetch(playlist, address, userAgent),
+            channels,
+            NoCache,
+            logger,
+            CancellationToken.None);
+
+        Assert.Contains(result.Diagnostics, step => step.Contains("NO channel carries catch-up metadata", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, step => step.Contains("0 carrying catch-up metadata", StringComparison.Ordinal));
+        Assert.True(logger.Contains(LogLevel.Warning, "playlist carries no catch-up metadata"), logger.Dump());
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_StaysSilentWhenCatchupMetadataIsPresent()
+    {
+        var externalId = ExternalId(TunerUrl, "http://live.test/bbc-one.m3u8");
+        var channels = new[] { new { ExternalId = externalId, Id = Guid.NewGuid() } }
+            .ToLookup(channel => channel.ExternalId, channel => channel.Id, StringComparer.OrdinalIgnoreCase);
+        var logger = new RecordingLogger<LiveTvSourceDiscovery>();
+
+        var result = await LiveTvSourceDiscovery.DiscoverAsync(
+            Options(guide: Guide()),
+            (address, userAgent, _) => Fetch(Playlist, address, userAgent),
+            channels,
+            NoCache,
+            logger,
+            CancellationToken.None);
+
+        Assert.DoesNotContain(result.Diagnostics, step => step.Contains("NO channel carries catch-up metadata", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, step => step.Contains("1 carrying catch-up metadata", StringComparison.Ordinal));
+        Assert.False(logger.Contains(LogLevel.Warning, "playlist carries no catch-up metadata"), logger.Dump());
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_TreatsTimeshiftOnlyPlaylistAsCapable()
+    {
+        // timeshift entries pass the strict reader without a catchup attribute — no warning.
+        var playlist = "#EXTM3U\n" +
+            "#EXTINF:-1 tvg-id=\"bbc.one\" timeshift=\"2\",BBC One\n" +
+            "http://live.test/bbc-one.m3u8\n";
+        var externalId = ExternalId(TunerUrl, "http://live.test/bbc-one.m3u8");
+        var channels = new[] { new { ExternalId = externalId, Id = Guid.NewGuid() } }
+            .ToLookup(channel => channel.ExternalId, channel => channel.Id, StringComparer.OrdinalIgnoreCase);
+        var logger = new RecordingLogger<LiveTvSourceDiscovery>();
+
+        var result = await LiveTvSourceDiscovery.DiscoverAsync(
+            Options(guide: Guide()),
+            (address, userAgent, _) => Fetch(playlist, address, userAgent),
+            channels,
+            NoCache,
+            logger,
+            CancellationToken.None);
+
+        Assert.Contains(result.Diagnostics, step => step.Contains("1 carrying catch-up metadata", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Diagnostics, step => step.Contains("NO channel carries catch-up metadata", StringComparison.Ordinal));
+        Assert.False(logger.Contains(LogLevel.Warning, "playlist carries no catch-up metadata"), logger.Dump());
     }
 
     [Fact]
